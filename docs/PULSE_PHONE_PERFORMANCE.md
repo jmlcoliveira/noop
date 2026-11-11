@@ -155,10 +155,31 @@ source scope, or device cannot retain records under the wrong label.
   Xcode-generated string-catalog extraction changes in the working tree.
 
 The simulator has no connected strap; actual incoming live packets and physical pinch behavior
-still require the owner's phone feedback. A repeat physical-device profile has not been recorded,
-and this implementation has not been installed on the phone. Explicit approval remains required
-before replacing the phone app. The earlier system console warnings are not claimed to be fixed
-universally by these changes.
+require the owner's phone feedback. The earlier system console warnings are not claimed to be
+fixed universally by these changes.
+
+### Approved phone installation
+
+After explicit approval on 11 November 2026, the signed Debug build at `1eb6fb98` was installed in
+place on the same iPhone 15 Pro Max. Bundle identity remained `dev.pulse.companion.noop`; the
+development version/build remained 12.1.0 (439). No uninstall, demo seeding, preference override, or
+manual history edit was performed. The normal app launch succeeded, its Home content remained
+available, and the connected-device indicator progressed through syncing to connected.
+
+Device Hub displayed the new app but again did not reliably forward the attempted scroll/tap
+inputs. Physical scrolling and two-finger pinch behavior therefore await direct wearer feedback.
+The app was launched without an attached Xcode debugger for the follow-up recording, so this run
+is not a controlled comparison with the earlier debugger-attached baseline.
+
+The follow-up Time Profiler capture lasted 31.447 seconds. Pulse remained running throughout the
+capture; its main-thread statistical sample weight was 7.895 seconds and all-thread sample weight
+was 18.095 seconds. The Hangs instrument reported no Pulse stalls above its 250 ms threshold.
+Thermal state remained Serious. These are diagnostic observations from one short, uncontrolled
+run; they do not establish an FPS improvement or validate the unobserved physical gestures.
+Direct process attachment again failed, so the successful recording targeted all processes and
+was filtered locally to Pulse. Trace export also emitted an overlapping-dylib warning for the
+unrelated system `tailspind` process. Raw traces, exports, and the Pulse-only summary remain in
+the ignored `build/` directory.
 
 Apple's guidance supports [reducing expensive and frequent SwiftUI updates](https://developer.apple.com/documentation/xcode/understanding-and-improving-swiftui-performance)
 and [reducing CPU/GPU work under serious thermal pressure](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum/serious).
