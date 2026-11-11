@@ -1064,7 +1064,7 @@ private struct DeviceCard: View {
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textSecondary)
             Spacer(minLength: NoopMetrics.space2)
-            Text("\(soc, specifier: "%.1f")%")
+            Text(soc / 100, format: .percent.precision(.fractionLength(1)))
                 .font(StrandFont.captionNumber)
                 .foregroundStyle(StrandPalette.textPrimary)
         }

@@ -220490,10 +220490,6 @@
           }
         }
       }
-    },
-    "%.1f%%": {
-      "comment": "Locale-formatted battery pack percentage; no words require translation.",
-      "shouldTranslate": false
     }
   },
   "version": "1.0"
