@@ -2892,6 +2892,7 @@ private struct LiquidLiveHR: View {
     @State private var samples: [Double] = []
     @State private var liveHeartRate: Int?
     @State private var liveConnected = false
+    @State private var lastReadableHeartRateAt: Date?
     @State private var beat = false
     @State private var scrubX: CGFloat?
     #if os(iOS)
@@ -2952,9 +2953,23 @@ private struct LiquidLiveHR: View {
                         .animation(.easeOut(duration: 0.25), value: hr)
                 }
             }
-            Text(subtitle)
-                .font(StrandFont.caption)
-                .foregroundStyle(StrandPalette.textTertiary)
+            if observesLiveHR && liveConnected && bigBpm == nil {
+                Text("Connected, waiting for live heart rate.")
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                if let lastReadableHeartRateAt {
+                    HStack(spacing: NoopMetrics.space1) {
+                        Text("Latest reading")
+                        Text(lastReadableHeartRateAt, style: .relative).monospacedDigit()
+                    }
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                }
+            } else {
+                Text(subtitle)
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+            }
             if series.count >= 2 {
                 ZStack {
                     LiquidHeartRateGrid()
@@ -3005,9 +3020,15 @@ private struct LiquidLiveHR: View {
                 // Keep LiveState observation in a zero-size leaf. The visible card receives only HR / link
                 // updates, and is removed from the publisher tree as soon as the card or tab goes offscreen.
                 LiquidLiveHRFeed(
-                    onSnapshot: { hr, connected in updateLiveSnapshot(hr: hr, connected: connected) },
-                    onHeartRate: { hr, connected in appendLiveHeartRate(hr: hr, connected: connected) },
-                    onConnection: { hr, connected in updateLiveSnapshot(hr: hr, connected: connected) }
+                    onSnapshot: { hr, connected, latest in
+                        updateLiveSnapshot(hr: hr, connected: connected, latest: latest)
+                    },
+                    onHeartRate: { hr, connected, latest in
+                        appendLiveHeartRate(hr: hr, connected: connected, latest: latest)
+                    },
+                    onConnection: { hr, connected, latest in
+                        updateLiveSnapshot(hr: hr, connected: connected, latest: latest)
+                    }
                 )
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
@@ -3018,26 +3039,30 @@ private struct LiquidLiveHR: View {
         }
     }
 
-    private func updateLiveSnapshot(hr: Int?, connected: Bool) {
+    private func updateLiveSnapshot(hr: Int?, connected: Bool, latest: Date?) {
         liveConnected = connected
         guard connected, let hr, hr > 0 else {
             clearLiveCache()
             liveConnected = connected
+            lastReadableHeartRateAt = connected ? latest : nil
             return
         }
+        lastReadableHeartRateAt = latest
         liveHeartRate = hr
         if samples.isEmpty {
             samples = [Double(hr)]
         }
     }
 
-    private func appendLiveHeartRate(hr: Int?, connected: Bool) {
+    private func appendLiveHeartRate(hr: Int?, connected: Bool, latest: Date?) {
         liveConnected = connected
         guard connected, let hr, hr > 0 else {
             clearLiveCache()
             liveConnected = connected
+            lastReadableHeartRateAt = connected ? latest : nil
             return
         }
+        lastReadableHeartRateAt = latest
         liveHeartRate = hr
         samples.append(Double(hr))
         if samples.count > maxSamples { samples.removeFirst(samples.count - maxSamples) }
@@ -3047,6 +3072,7 @@ private struct LiquidLiveHR: View {
     private func clearLiveCache() {
         liveHeartRate = nil
         liveConnected = false
+        lastReadableHeartRateAt = nil
         samples.removeAll(keepingCapacity: true)
     }
 
@@ -3119,18 +3145,18 @@ private struct LiquidLiveHR: View {
 /// visible and the tab is active; BLE recording and the app-wide LiveState remain untouched.
 private struct LiquidLiveHRFeed: View {
     @EnvironmentObject private var live: LiveState
-    let onSnapshot: (Int?, Bool) -> Void
-    let onHeartRate: (Int?, Bool) -> Void
-    let onConnection: (Int?, Bool) -> Void
+    let onSnapshot: (Int?, Bool, Date?) -> Void
+    let onHeartRate: (Int?, Bool, Date?) -> Void
+    let onConnection: (Int?, Bool, Date?) -> Void
 
     var body: some View {
         Color.clear
-            .onAppear { onSnapshot(live.heartRate, live.connected) }
+            .onAppear { onSnapshot(live.heartRate, live.connected, live.lastReadableHeartRateAt) }
             .onReceive(live.$heartRate.dropFirst()) { hr in
-                onHeartRate(hr, live.connected)
+                onHeartRate(hr, live.connected, live.lastReadableHeartRateAt)
             }
             .onReceive(live.$connected.dropFirst()) { connected in
-                onConnection(live.heartRate, connected)
+                onConnection(live.heartRate, connected, live.lastReadableHeartRateAt)
             }
     }
 }

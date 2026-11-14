@@ -133,7 +133,10 @@ struct FullDayChartView: View {
             let requestKey = taskKey
             await reload(for: requestKey)
         }
-        .task(id: annotationKey) { await reloadAnnotations() }
+        .task(id: annotationKey) {
+            let request = annotationKey
+            await reloadAnnotations(for: request)
+        }
         .task { await landOnLatestDayIfNeeded() }
         .task(id: metric) { await resolveMetricUnsupported() }   // #623
         .task(id: repo.deviceId) { sourceName = repo.activeDeviceDisplayName() }
@@ -156,8 +159,20 @@ struct FullDayChartView: View {
 
     /// Annotations re-read only when the shown day changes or fresh strap data lands — deliberately NOT
     /// on zoom (see `sleepSpan` above), so scrubbing/pinching never re-queries sleeps/workouts.
-    private var annotationKey: String {
-        "\(Int(dayStart.timeIntervalSince1970))|\(repo.refreshSeq)"
+    private var annotationKey: AnnotationRequest {
+        AnnotationRequest(dayStart: dayStart, refreshSequence: repo.refreshSeq,
+                          deviceId: repo.deviceId, repository: ObjectIdentifier(repo),
+                          isActive: isScreenActive && pageIsActive && scenePhase == .active)
+    }
+
+    private struct AnnotationRequest: Hashable {
+        let dayStart: Date
+        let refreshSequence: Int
+        let deviceId: String
+        let repository: ObjectIdentifier
+        let isActive: Bool
+
+        var bounds: ClosedRange<Date> { dayStart...dayStart.addingTimeInterval(86_400) }
     }
 
     /// Re-read whenever the metric, the day, the source scope, the settled zoom window, or fresh strap
@@ -509,25 +524,27 @@ struct FullDayChartView: View {
     /// The band + duration use the EFFECTIVE onset so a hand-corrected bedtime shows the same band here as
     /// on the Sleep tab (#318). Both repo reads are today-relative, so `days:` walks back far enough from
     /// now to cover the shown day; the +2 pad mirrors TodayView's sleep read (the night straddles midnight).
-    private func reloadAnnotations() async {
-        let daysBack = max(0, Int(Date().timeIntervalSince(dayStart) / 86_400)) + 2
+    private func reloadAnnotations(for request: AnnotationRequest) async {
+        guard request.isActive, !Task.isCancelled else { return }
+        let daysBack = max(0, Int(Date().timeIntervalSince(request.dayStart) / 86_400)) + 2
 
-        let sleepCandidates: [OverviewHRChart.SleepSpan] = await repo.allSleepSessions(days: daysBack)
-            .map { s in
-                .init(start: Date(timeIntervalSince1970: TimeInterval(s.effectiveStartTs)),
-                      end: Date(timeIntervalSince1970: TimeInterval(s.endTs)),
-                      label: Self.hoursMinutes(s.endTs - s.effectiveStartTs))
-            }
-        let workoutCandidates: [OverviewHRChart.WorkoutSpan] = await repo.workoutRows(days: daysBack)
-            .map { w in
-                .init(start: Date(timeIntervalSince1970: TimeInterval(w.startTs)),
-                      end: Date(timeIntervalSince1970: TimeInterval(w.endTs)),
-                      symbol: sportSymbol(w.sport))
-            }
-        guard !Task.isCancelled else { return }
+        let sleeps = await repo.allSleepSessions(days: daysBack)
+        guard !Task.isCancelled, request == annotationKey else { return }
+        let sleepCandidates: [OverviewHRChart.SleepSpan] = sleeps.map { s in
+            .init(start: Date(timeIntervalSince1970: TimeInterval(s.effectiveStartTs)),
+                  end: Date(timeIntervalSince1970: TimeInterval(s.endTs)),
+                  label: Self.hoursMinutes(s.endTs - s.effectiveStartTs))
+        }
+        let workouts = await repo.workoutRows(days: daysBack)
+        guard !Task.isCancelled, request == annotationKey else { return }
+        let workoutCandidates: [OverviewHRChart.WorkoutSpan] = workouts.map { w in
+            .init(start: Date(timeIntervalSince1970: TimeInterval(w.startTs)),
+                  end: Date(timeIntervalSince1970: TimeInterval(w.endTs)),
+                  symbol: sportSymbol(w.sport))
+        }
         // The pure, headless-tested selection (StrandDesignTests) — window = the shown DAY, not the zoom.
-        sleepSpan = OverviewHRChart.mainSleep(sleepCandidates, overlapping: dayBounds)
-        workoutSpans = OverviewHRChart.workouts(workoutCandidates, overlapping: dayBounds)
+        sleepSpan = OverviewHRChart.mainSleep(sleepCandidates, overlapping: request.bounds)
+        workoutSpans = OverviewHRChart.workouts(workoutCandidates, overlapping: request.bounds)
     }
 
     /// "H:MM" for a duration in seconds (e.g. a 6h06m night → "6:06") — mirrors TodayView.hoursMinutes
@@ -629,6 +646,7 @@ struct FullDayChartView: View {
 private struct FullDayLiveBPMLeaf: View {
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: NavRouter
 
     private var currentBPM: Int? {
         guard live.connected else { return nil }
@@ -640,32 +658,52 @@ private struct FullDayLiveBPMLeaf: View {
 
     var body: some View {
         NoopCard(padding: NoopMetrics.cardInnerPadding, tint: StrandPalette.metricRose) {
-            HStack(spacing: NoopMetrics.gap) {
-                Circle()
-                    .fill(currentBPM == nil ? StrandPalette.textTertiary : StrandPalette.metricRose)
-                    .frame(width: NoopMetrics.space2, height: NoopMetrics.space2)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: NoopMetrics.space1 / 2) {
-                    Text("Heart rate").strandOverline()
-                    Text(live.connected
-                         ? (currentBPM == nil ? "Waiting for a live heartbeat…" : "Live")
-                         : "Strap not connected")
-                        .font(StrandFont.footnote)
-                        .foregroundStyle(StrandPalette.textSecondary)
+            VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                HStack(spacing: NoopMetrics.gap) {
+                    Circle()
+                        .fill(currentBPM == nil ? StrandPalette.textTertiary : StrandPalette.metricRose)
+                        .frame(width: NoopMetrics.space2, height: NoopMetrics.space2)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: NoopMetrics.space1 / 2) {
+                        Text("Heart rate").strandOverline()
+                        Text(live.connected
+                             ? (currentBPM == nil ? "Connected, waiting for live heart rate." : "Live")
+                             : "Strap not connected")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
+                    Spacer(minLength: NoopMetrics.gap)
+                    HStack(alignment: .firstTextBaseline, spacing: NoopMetrics.space1 / 2) {
+                        Text(currentBPM.map { String($0) } ?? "—")
+                            .font(PulseScreenStyle.timelineLiveValueFont)
+                            .monospacedDigit()
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text("bpm")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                    }
                 }
-                Spacer(minLength: NoopMetrics.gap)
-                HStack(alignment: .firstTextBaseline, spacing: NoopMetrics.space1 / 2) {
-                    Text(currentBPM.map { String($0) } ?? "—")
-                        .font(PulseScreenStyle.timelineLiveValueFont)
-                        .monospacedDigit()
-                        .foregroundStyle(StrandPalette.textPrimary)
-                    Text("bpm")
-                        .font(StrandFont.footnote)
-                        .foregroundStyle(StrandPalette.textTertiary)
+                if currentBPM == nil {
+                    HStack(spacing: NoopMetrics.space2) {
+                        if live.connected, let latest = live.lastReadableHeartRateAt {
+                            VStack(alignment: .leading, spacing: NoopMetrics.space1 / 2) {
+                                Text("Latest reading")
+                                Text(latest, style: .relative).monospacedDigit()
+                            }
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                        }
+                        Spacer(minLength: NoopMetrics.space2)
+                        Button("Manage devices") { router.openDevices() }
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.accent)
+                            .frame(minHeight: NoopButtonMetrics.minHitTarget)
+                            .buttonStyle(.plain)
+                    }
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
