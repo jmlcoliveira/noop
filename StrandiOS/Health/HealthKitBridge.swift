@@ -1368,7 +1368,11 @@ final class HealthKitBridge: ObservableObject {
     /// Labels the forward map collapses (e.g. boxing/kickboxing → "Boxing") reverse to the first
     /// member; unknown labels fall back to `.other`, never dropped.
     private static func activityType(forSport sport: String) -> HKWorkoutActivityType {
-        if sport == LiftingImporter.sport { return .traditionalStrengthTraining }
+        switch HealthKitWorkoutSportAlias.resolve(sport) {
+        case .stairClimbing: return .stairClimbing
+        case .traditionalStrengthTraining: return .traditionalStrengthTraining
+        case nil: break
+        }
         switch sport.lowercased() {
         case "running":       return .running
         case "walking":       return .walking
