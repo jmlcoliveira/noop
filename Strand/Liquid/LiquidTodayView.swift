@@ -1284,7 +1284,8 @@ struct LiquidTodayView: View {
         case .calories:
             // #616: show the resolved imported-first value and route to the matching detail source, like
             // the Steps card — was a "–" placeholder wired to the imported-only detail.
-            cardLink(.metricSourced(key: caloriesDetailKey, source: caloriesDetailSource), title: card.title, sub: card.subtitle,
+            cardLink(.metricSourced(key: caloriesDetailKey, source: caloriesDetailSource), title: card.title,
+                     sub: importedActiveKcalDay == nil ? String(localized: "Estimate") : card.subtitle,
                      value: intText(caloriesCount), tint: StrandPalette.metricAmber, frac: fracOver(caloriesCount, 800))
         case .sleep:
             cardLink(.sleep, title: card.title, sub: card.subtitle,

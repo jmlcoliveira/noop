@@ -199,10 +199,17 @@ final class Repository: ObservableObject {
     /// Daily metric rows with source provenance, used by vital-sign surfaces that need honest
     /// "WHOOP import / NOOP computed / Apple Health" captions instead of a silent merged row.
     @Published private(set) var vitalRows: [SourcedDailyMetric] = []
-    /// Monotonic counter bumped on every successful `refresh()`. Intraday-updating views key their
+    /// Monotonic counter bumped when refreshed data changes. Intraday-updating views key their
     /// data load on this so they reload when fresh strap data lands , `today?.day` alone is a stable
     /// date string within a day and would freeze e.g. the Today HR trend until the date rolls over.
     @Published private(set) var refreshSeq = 0
+
+    /// Apple energy lives outside the merged daily caches, so `refresh()` alone cannot publish its
+    /// changes. Advance the shared read revision only after a different energy snapshot commits.
+    func appleActiveEnergyDidChange() {
+        exploreAllCache = nil
+        refreshSeq += 1
+    }
 
     /// #989: bumped by every hydration mutation (log / edit / delete). Today's hydration card re-reads on
     /// this instead of waiting for a full `refreshSeq` data refresh, which a hydration write never causes,

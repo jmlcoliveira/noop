@@ -553,7 +553,11 @@ final class HealthKitBridge: ObservableObject {
             lastError = String(localized: "Apple Health sync failed: \(String(localized: "Steps"))")
             return false
         }
-        let activeEnergyBurnedRead = await collect(.activeEnergyBurned, unit: .kilocalorie(), start: start, end: end, op: .cumulativeSum) { day, v in
+        // Daily energy is a Health total, including workouts Pulse exported. Excluding our own source
+        // here drops those workouts from Home. Read the aggregate once; never add workout summaries
+        // on top of it. Workout/HR imports and observer anchors still exclude our exports.
+        let activeEnergyBurnedRead = await collect(.activeEnergyBurned, unit: .kilocalorie(), start: start, end: end,
+                                                  op: .cumulativeSum, excludingAppAuthored: false) { day, v in
             var a = agg(day); a.activeKcal = v; byDay[day] = a
         }
         note(activeEnergyBurnedRead, "activeEnergyBurned")
@@ -620,6 +624,29 @@ final class HealthKitBridge: ObservableObject {
             return false
         }
 
+        // HealthKit returns an empty result when read access is withheld, with no way to distinguish
+        // that from an empty history. Do not erase previously read energy on a wholly empty window.
+        // A non-empty snapshot can still remove stale days within its authoritative window.
+        let hasEnergySnapshot = byDay.values.contains { $0.activeKcal != nil }
+        if !hasEnergySnapshot {
+            do {
+                let cached = try await store.appleDaily(deviceId: appleDeviceId,
+                    from: Self.dayString(start), to: Self.dayString(end))
+                let cachedEnergy = Dictionary(uniqueKeysWithValues: cached.compactMap { row in
+                    row.activeKcal.map { (row.day, $0) }
+                })
+                for day in Array(byDay.keys) {
+                    if let kcal = cachedEnergy[day] {
+                        var a = agg(day); a.activeKcal = kcal; byDay[day] = a
+                    }
+                }
+            } catch {
+                lastSyncDays = 0
+                lastError = String(localized: "Apple Health sync failed: \(String(localized: "Active Energy"))")
+                return false
+            }
+        }
+
         // Build + upsert the store rows under the apple-health source.
         let appleRows = byDay.map { (day, a) in
             AppleDaily(day: day, steps: a.steps.map { Int($0) },
@@ -679,7 +706,22 @@ final class HealthKitBridge: ObservableObject {
         // import (e.g. a disk-full GRDB write) dropped rows yet still cleared lastError and advanced
         // lastSync — a false "success", and the next delta sync skipped the window. (Reimplemented
         // from @vulnix0x4's PR #375.)
+        var importedEnergyChanged = false
+        defer {
+            // Publish even when a later independent write fails, after the full-row import has ended.
+            if importedEnergyChanged { repo.appleActiveEnergyDidChange() }
+        }
         do {
+            // Compare before the full-row upsert, otherwise its new energy value would conceal the
+            // change from the targeted post-write refresh. Both Home and detail use this revision.
+            if activeEnergyBurnedRead == .read, hasEnergySnapshot {
+                let kcalByDay = Dictionary(uniqueKeysWithValues: appleRows.compactMap { row in
+                    row.activeKcal.map { (row.day, $0) }
+                })
+                importedEnergyChanged = try await store.replaceAppleActiveEnergy(
+                    kcalByDay, deviceId: appleDeviceId,
+                    from: Self.dayString(start), to: Self.dayString(end))
+            }
             try await store.upsertAppleDaily(appleRows, deviceId: appleDeviceId)
             try await store.upsertDailyMetrics(dmRows, deviceId: appleDeviceId)
             try await store.upsertMetricSeries(points, deviceId: appleDeviceId)
@@ -759,7 +801,7 @@ final class HealthKitBridge: ObservableObject {
         }
     }
 
-    /// Write-back only, for when fresh strap data lands (#1021).
+    /// Write-back plus a bounded daily-energy refresh, for when fresh strap data lands (#1021).
     ///
     /// `sync` is the two-way pass and runs on foreground entry, which is the wrong moment: the same
     /// scenePhase block kicks the strap offload, so the write raced the data it was meant to publish and
@@ -771,8 +813,8 @@ final class HealthKitBridge: ObservableObject {
     /// caffeine imports on every offload, to write the same rows. The Android twin is the same shape -
     /// `WhoopBleClient` calls `HealthConnectWriter.write` after the backfill, not a full re-sync.
     ///
-    /// `lastSync` is left alone: it marks the last full two-way pass, and a write-only run advancing it
-    /// would misreport when NOOP last READ from Health.
+    /// `lastSync` is left alone: it marks the last full two-way pass, not the single energy query after
+    /// workout write-back.
     ///
     /// Shares the `syncing` flag with `sync()` on purpose: two write-backs must never interleave, because
     /// the vitals dedup deletes our prior samples for a key before saving the fresh batch. A call that
@@ -876,7 +918,34 @@ final class HealthKitBridge: ObservableObject {
         await attempt { try await writeSleep(sessions: sessions) }
         await attempt { try await writeHeartRate(fromTs: fromTs, nowTs: nowTs) }
         await attempt { try await writeWorkouts(whoopStore: whoopStore, fromTs: fromTs, toTs: nowTs) }
+        // Read after the writes: a just-finished workout must appear in this pass's daily figure,
+        // including on the write-back-only path. This is one bounded energy query, not another sync.
+        await attempt {
+            try await refreshDailyActiveEnergy(whoopStore: whoopStore,
+                                              start: Calendar.current.startOfDay(for: fromDate), end: Date())
+        }
         if let firstError { throw firstError }
+    }
+
+    private enum DailyEnergyReadError: LocalizedError {
+        case failed
+        var errorDescription: String? { String(localized: "Active Energy") }
+    }
+
+    private func refreshDailyActiveEnergy(whoopStore: WhoopStore, start: Date, end: Date) async throws {
+        var kcalByDay: [String: Double] = [:]
+        let result = await collect(.activeEnergyBurned, unit: .kilocalorie(), start: start, end: end,
+                                   op: .cumulativeSum, excludingAppAuthored: false) { day, kcal in
+            kcalByDay[day] = kcal
+        }
+        guard result != .failed else { throw DailyEnergyReadError.failed }
+        guard result == .read, !kcalByDay.isEmpty else { return }
+        // Replace both read surfaces atomically. Failed or wholly empty reads preserve the last known
+        // snapshot; a non-empty snapshot removes stale days without erasing steps or other vitals.
+        let changed = try await whoopStore.replaceAppleActiveEnergy(
+            kcalByDay, deviceId: appleDeviceId,
+            from: Self.dayString(start), to: Self.dayString(end))
+        if changed { repo.appleActiveEnergyDidChange() }
     }
 
     /// UserDefaults key for the #1503 stranded-records sweep completion set. Stores the set of
@@ -1432,6 +1501,8 @@ final class HealthKitBridge: ObservableObject {
     /// output back in as "apple-health" data — which would make the strap and "Apple Health" plot the
     /// same line for a strap-only user, and bias the apple-health average for someone who also has a
     /// watch. `HKSource.default()` is this app's own source. (Reimplemented from @vulnix0x4's PR #375.)
+    /// The daily active-energy aggregate is the deliberate exception: it represents Health's total,
+    /// including energy attached to our exported workouts. It is never exported as a daily energy row.
     private static var notNoopAuthored: NSPredicate {
         NSCompoundPredicate(notPredicateWithSubpredicate: HKQuery.predicateForObjects(from: [HKSource.default()]))
     }
@@ -1508,14 +1579,15 @@ final class HealthKitBridge: ObservableObject {
     }
 
     private func collect(_ id: HKQuantityTypeIdentifier, unit: HKUnit, start: Date, end: Date,
-                         op: HKStatisticsOptions, sink: @escaping (String, Double) -> Void) async -> HealthRead {
+                         op: HKStatisticsOptions, excludingAppAuthored: Bool = true,
+                         sink: @escaping (String, Double) -> Void) async -> HealthRead {
         guard let type = HKQuantityType.quantityType(forIdentifier: id) else { return .unavailable }
         let cal = Calendar.current
         let anchor = cal.startOfDay(for: start)
-        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate),
-            Self.notNoopAuthored,
-        ])
+        let datePredicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        let predicate = excludingAppAuthored
+            ? NSCompoundPredicate(andPredicateWithSubpredicates: [datePredicate, Self.notNoopAuthored])
+            : datePredicate
         return await withCheckedContinuation { (cont: CheckedContinuation<HealthRead, Never>) in
             let q = HKStatisticsCollectionQuery(quantityType: type, quantitySamplePredicate: predicate,
                                                 options: op, anchorDate: anchor,
