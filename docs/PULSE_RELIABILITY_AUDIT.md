@@ -293,3 +293,43 @@ pass directly. The audit found no evidence that either path triggered this phone
 Apple's [rendering-efficiency guidance](https://developer.apple.com/documentation/xcode/improving-your-app-s-rendering-efficiency)
 supports reducing unnecessary view work. Its [thermal-state guidance](https://developer.apple.com/documentation/xcode/responding-to-power-notifications)
 also covers discretionary CPU, I/O, and location work; pausing decoration alone does not bound them.
+
+## Follow-up — daily energy and activity inspection, 15 November
+
+The daily Calories card preferred imported active energy, but the HealthKit reader excluded all
+app-authored samples, including energy attached to exported Pulse workouts. A read-only phone-store
+snapshot confirmed the imported daily figure omitted a separately saved manual workout. The fallback
+is a different quantity: the existing HR-derived daily estimate includes supported resting energy.
+No calorie or strain formulas were changed.
+
+The iPhone bridge now reads the all-source Health active-energy aggregate for this metric only.
+Workout imports, HR imports, and observer anchors retain the own-source exclusion. Workout summaries
+are never added to the aggregate. A bounded energy re-read runs after workout export, including on
+the background write-back path; ending a captured workout requests that existing write-back hook.
+
+`replaceAppleActiveEnergy` updates only the source/window's active-energy column and its matching
+metric-series points in one transaction. It preserves other daily fields, distinguishes zero from
+missing data, removes obsolete days in a replacement snapshot, and skips unchanged snapshots.
+Committed changes invalidate Home and detail reads without running analytics. A failed read leaves
+the last snapshot intact; a wholly empty Health window also retains cached energy because
+[HealthKit does not disclose read authorization](https://developer.apple.com/documentation/healthkit/hkhealthstore/authorizationstatus(for:)).
+Consequently, deleting every energy reading in an entire query window cannot be distinguished from
+withheld access and does not clear the cache through this bridge path. The fallback card is labelled
+Estimate rather than Active energy.
+
+Activity details now reuse `OverviewHRChart`, the same chart as Deep Timeline, with the workout's
+exact time bounds and existing HR buckets. The chart has a full-size interaction overlay and a
+simultaneous location tracker so a stationary hold can show the readout before dragging. It retains
+the existing long-press gate, release behavior, chart height, and activity-specific accessibility label.
+
+Validation: five in-memory storage tests pass, including repeated replacement, isolation, invalid
+input, and an injected database failure proving rollback across both read surfaces. Twenty-two chart
+domain/annotation/time-axis tests pass. Final simulator and signed-iPhone builds pass. The activity
+layout was viewed with synthetic simulator HR; final gesture verification was limited by Device Hub
+automation errors/timeouts. Real HealthKit aggregation and the physical touch interaction remain for
+the next explicitly approved phone installation. The requested Python environment ran the Tools suite:
+588 passed, 1 skipped, and 317 subtests passed. Localization, documentation lint, parity inventory,
+and whitespace checks passed; the two pre-existing catalog edits retained their exact hashes.
+
+The new store operation is used only by the iPhone HealthKit bridge. Exact platform-specific entries
+and derived inventory were updated in the parity registry; Android, schema, and backup keys are unchanged.

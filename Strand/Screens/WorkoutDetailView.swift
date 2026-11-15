@@ -414,18 +414,21 @@ struct WorkoutDetailView: View {
                     title: "HEART RATE",
                     subtitle: String(localized: "Beats per minute across the session"),
                     trailing: row.avgHr.map { String(localized: "avg \($0)") },
-                    tint: StrandPalette.effortColor
+                    tint: StrandPalette.metricRose
                 ) {
-                    TrendChart(
+                    OverviewHRChart(
                         points: hrPoints,
-                        gradient: StrandPalette.effortGradient,
+                        gradient: Gradient(colors: [StrandPalette.metricRose.opacity(0.55), StrandPalette.metricRose]),
                         valueRange: lo...hi,
-                        showsArea: true,
+                        xRange: Date(timeIntervalSince1970: TimeInterval(row.startTs))...Date(timeIntervalSince1970: TimeInterval(row.endTs)),
+                        height: NoopMetrics.chartHeight,
+                        // Match Deep Timeline's iPhone interaction: hold to pin the readout, then drag
+                        // across the workout to inspect each recorded heart-rate bucket.
+                        touchScrub: true,
                         valueFormat: { String(localized: "\(Int($0.rounded())) bpm") },
-                        dateFormat: { Self.tooltipTime.string(from: $0) },
-                        accessibilityLabel: String(localized: "Heart rate during \(WorkoutSource.displaySport(row.sport))"),
-                        workoutTimeAxis: Date(timeIntervalSince1970: TimeInterval(row.startTs))...Date(timeIntervalSince1970: TimeInterval(row.endTs))
+                        dateFormat: { Self.tooltipTime.string(from: $0) }
                     )
+                    .accessibilityLabel(String(localized: "Heart rate during \(WorkoutSource.displaySport(row.sport))"))
                 } footer: {
                     ChartFooter([
                         ("Avg", row.avgHr.map { String(localized: "\($0) bpm") } ?? "–"),

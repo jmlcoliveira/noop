@@ -182,6 +182,7 @@ public struct OverviewHRChart: View {
     /// True while a touch scrub is engaged (the hold completed). Only used to fire the engage haptic
     /// exactly once per scrub — the sequenced gesture can report `.second(true, nil)` more than once.
     @State private var scrubEngaged = false
+    @GestureState private var touchLocation: CGPoint? = nil
     #endif
 
     /// PERF: the 24h HR line can carry hundreds of samples — more than the ~360pt plot has pixels, so most
@@ -434,9 +435,9 @@ public struct OverviewHRChart: View {
     #if os(iOS)
     /// Touch-and-hold-then-drag scrub (#979 spin-off). The stationary hold (0.25 s within 8 pt) is the
     /// gate that separates scrubbing from the pan drag (min 6 pt) and pinch that own immediate movement.
-    /// LongPressGesture reports no location, so the crosshair appears from the drag phase's coordinates —
-    /// in practice the first micro-movement of a held finger, which is immediate; the engage haptic marks
-    /// the mode switch the instant the hold lands. Drives the SAME `hoverX` the Mac pointer hover drives,
+    /// A simultaneous location tracker supplies the initial touch position because LongPressGesture
+    /// reports no location. A stationary hold therefore shows a reading before the first drag. Drives
+    /// the SAME `hoverX` the Mac pointer hover drives,
     /// so the readout (crosshair + dot + tooltip) is byte-identical across input methods.
     private var touchScrubGesture: some Gesture {
         LongPressGesture(minimumDuration: 0.25, maximumDistance: 8)
@@ -447,11 +448,11 @@ public struct OverviewHRChart: View {
                     scrubEngaged = true
                     StrandHaptic.selection.play()
                 }
-                if let drag {
+                if let location = drag?.location ?? touchLocation {
                     // Non-animating transaction, same reason as hover (TrendChart #104 flicker).
                     var tx = Transaction()
                     tx.disablesAnimations = true
-                    withTransaction(tx) { hoverX = drag.location.x }
+                    withTransaction(tx) { hoverX = location.x }
                 }
             }
             .onEnded { _ in
@@ -506,6 +507,9 @@ public struct OverviewHRChart: View {
                     markerLabels(proxy: proxy, plot: plot)
                     hoverLayer(proxy: proxy, plot: plot, container: geo.size)
                 }
+                // A workout chart has no annotations before the first touch. Keep its empty overlay
+                // full-sized so the hold gesture can acquire a location and create the readout.
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .animation(StrandMotion.fade, value: hoverX)
                 .contentShape(Rectangle())
                 .onContinuousHover(coordinateSpace: .local) { phase in
@@ -530,6 +534,10 @@ public struct OverviewHRChart: View {
                 // still pans (ZoomPanModifier), pinch still zooms, double-tap still resets. `.subviews`
                 // masks the gesture entirely on the call sites that don't opt in.
                 .gesture(touchScrubGesture, including: (touchScrub && showsHover) ? .all : .subviews)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .updating($touchLocation) { drag, location, _ in location = drag.location },
+                    including: (touchScrub && showsHover) ? .all : .subviews)
                 #endif
             }
         }
