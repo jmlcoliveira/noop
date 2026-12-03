@@ -1039,10 +1039,12 @@ internal fun SleepMarkCard(onMark: (SleepMarkType) -> Unit) {
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(Metrics.gap)) {
+                // Stacked full-width — a side-by-side pair truncates "Going to sleep" on phone
+                // widths (mirrors SleepMarkCard on Apple).
+                Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
                     Button(
                         onClick = { onMark(SleepMarkType.BEDTIME) },
-                        modifier = Modifier.weight(1f).semantics { contentDescription = uiString(R.string.l10n_sleep_screen_log_going_to_sleep_6c2b519d) },
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = uiString(R.string.l10n_sleep_screen_log_going_to_sleep_6c2b519d) },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Palette.surfaceInset,
                             contentColor = Palette.textPrimary,
@@ -1054,7 +1056,7 @@ internal fun SleepMarkCard(onMark: (SleepMarkType) -> Unit) {
                     }
                     Button(
                         onClick = { onMark(SleepMarkType.WAKE) },
-                        modifier = Modifier.weight(1f).semantics { contentDescription = uiString(R.string.l10n_sleep_screen_log_waking_up_2f9c230e) },
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = uiString(R.string.l10n_sleep_screen_log_waking_up_2f9c230e) },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Palette.surfaceInset,
                             contentColor = Palette.textPrimary,

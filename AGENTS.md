@@ -18,6 +18,10 @@ Cloud credentials, recovery keys, real backups and personal diagnostics must nev
 Restore must preserve rollback and prevent replaying historical Apple Health workouts/calories.
 Validate in the simulator and obtain explicit owner approval before installing on the iPhone.
 See `docs/PULSE_CLOUD_BACKUP.md` for the backup protocol and privacy boundary.
+AltStore on a free Apple ID: refresh can report success while iOS still rejects an untrusted or
+stale signature; a delete/re-trust/reinstall can also drop HealthKit from the new profile even
+though the IPA requests it. See `docs/PULSE_ALTSTORE_SIGNING.md` for causes and the Xcode App ID
+prime runbook before touching the phone.
 
 Guidance for anyone (human or AI agent) submitting a pull request. This is the high-signal map;
 [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) is the full guide (BLE safety contract, design-system

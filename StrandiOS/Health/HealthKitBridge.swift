@@ -464,6 +464,9 @@ final class HealthKitBridge: ObservableObject {
     /// upserts keyed by day).
     @discardableResult
     func sync(days: Int = 30) async -> Bool {
+        #if DEBUG
+        guard !PulseEnergyAudit.suspendsHealthSync else { return false }
+        #endif
         guard auth == .authorized else { return false }
         guard !syncing else {
             // A full sync includes write-back. If new strap data is landing concurrently, guarantee one
@@ -808,6 +811,9 @@ final class HealthKitBridge: ObservableObject {
     /// being dropped until the next app open.
     @discardableResult
     func writeBackAfterNewData() async -> Bool {
+        #if DEBUG
+        guard !PulseEnergyAudit.suspendsHealthSync else { return true }
+        #endif
         // A backfill routinely completes in a process that was never foregrounded (a background offload,
         // or a BLE relaunch) - the case this exists for. `auth` is still `.unknown` there, because the
         // only resume runs on scenePhase == .active, so without this the guard below would silently drop

@@ -108,15 +108,35 @@ struct LiquidTodayView: View {
     private var sectionOrder: [TodaySection] {
         var sections = TodayLayoutPrefs.visibleOrder(orderRaw: sectionOrderRaw, hiddenRaw: hiddenSectionsRaw)
         #if os(iOS)
-        // Pulse's default places the daily activity list under the overview. Saved custom layouts
-        // keep their existing order and visibility.
-        if sectionOrderRaw.trimmingCharacters(in: .whitespaces).isEmpty,
-           let index = sections.firstIndex(of: .workouts), sections.contains(.hero) {
-            sections.remove(at: index)
-            if let heroIndex = sections.firstIndex(of: .hero) { sections.insert(.workouts, at: heroIndex + 1) }
+        // Pulse's default Home density: overview → Sleep & activity → Synthesis → Key Metrics,
+        // then the BETA Start-session row. That keeps Start workout (in the hero) from competing
+        // with Start session immediately below. Saved custom layouts keep their order/visibility.
+        if sectionOrderRaw.trimmingCharacters(in: .whitespaces).isEmpty {
+            if let index = sections.firstIndex(of: .workouts), sections.contains(.hero) {
+                sections.remove(at: index)
+                if let heroIndex = sections.firstIndex(of: .hero) {
+                    sections.insert(.workouts, at: heroIndex + 1)
+                }
+            }
+            if let liveIndex = sections.firstIndex(of: .liveSession) {
+                sections.remove(at: liveIndex)
+                if let keyMetricsIndex = sections.firstIndex(of: .keyMetrics) {
+                    sections.insert(.liveSession, at: keyMetricsIndex + 1)
+                } else if let synthesisIndex = sections.firstIndex(of: .synthesis) {
+                    sections.insert(.liveSession, at: synthesisIndex + 1)
+                } else {
+                    sections.append(.liveSession)
+                }
+            }
         }
         #endif
         return sections
+    }
+
+    /// Pulse hero shows a one-liner only when Synthesis is hidden — otherwise both cards repeat
+    /// the same readiness tip back-to-back.
+    private var showsPulseHeroInsight: Bool {
+        !sectionOrder.contains(.synthesis)
     }
     // #430 parity: the Key-Metrics grid honours the SAME editor selection/order + Detailed-tiles switch as
     // Android (byte-identical @AppStorage keys). `kSparks` holds the trailing-30-day series the detailed
@@ -174,6 +194,7 @@ struct LiquidTodayView: View {
     @State private var cachedStaleNightCount: Int?
     @State private var activitySleepSession: CachedSleepSession?
     @State private var activitySleepMinutes: Double?
+    @State private var activityNapSessions: [CachedSleepSession] = []
     @State private var activityDayKey: String?
     /// The Charge hero's resolved state (#543 carry + the honest label), resolved ONCE in load() alongside
     /// the other caches. It composes `TodayView.lastScoredRecoveryDay`, which is O(days) — exactly the scan
@@ -821,10 +842,10 @@ struct LiquidTodayView: View {
         VStack(alignment: .leading, spacing: NoopMetrics.space6) {
             HStack(alignment: .top, spacing: PulseDashboardStyle.ringSpacing) {
                 NavigationLink(value: TabRoute.metric(HeroRingMetric.rest)) {
-                    PulseScoreSummary(label: String(localized: "Sleep"), systemImage: "moon.fill",
+                    PulseScoreSummary(label: String(localized: "Rest"), systemImage: "moon.fill",
                                       score: restScore, tint: PulseDashboardStyle.sleep)
                 }
-                .accessibilityHint("Opens the sleep summary")
+                .accessibilityHint("Opens the rest summary")
 
                 NavigationLink(value: TabRoute.metric(HeroRingMetric.charge)) {
                     PulseScoreSummary(label: String(localized: "Recovery"), systemImage: "heart.circle.fill",
@@ -845,20 +866,22 @@ struct LiquidTodayView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(alignment: .top, spacing: NoopMetrics.space3) {
-                Image(systemName: "sparkle")
-                    .font(StrandFont.headline)
-                    .foregroundStyle(NoopVisualStyle.mint)
-                    .accessibilityHidden(true)
-                Text(pulseInsight)
-                    .font(StrandFont.subhead)
-                    .foregroundStyle(StrandPalette.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
+            if showsPulseHeroInsight {
+                HStack(alignment: .top, spacing: NoopMetrics.space3) {
+                    Image(systemName: "sparkle")
+                        .font(StrandFont.headline)
+                        .foregroundStyle(NoopVisualStyle.mint)
+                        .accessibilityHidden(true)
+                    Text(pulseInsight)
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(NoopMetrics.cardPadding)
+                .background(StrandPalette.surfaceRaised,
+                            in: RoundedRectangle(cornerRadius: NoopVisualStyle.compactRadius))
             }
-            .padding(NoopMetrics.cardPadding)
-            .background(StrandPalette.surfaceRaised,
-                        in: RoundedRectangle(cornerRadius: NoopVisualStyle.compactRadius))
 
             if let sourceLabel = heroSourceLabel {
                 SourceBadge("\(sourceLabel)", tint: StrandPalette.textSecondary)
@@ -1762,6 +1785,7 @@ struct LiquidTodayView: View {
         PulseDayActivitiesView(selectedDayKey: selectedDayKey,
                                sleepSession: activityDayKey == selectedDayKey ? activitySleepSession : nil,
                                totalSleepMinutes: activityDayKey == selectedDayKey ? activitySleepMinutes : nil,
+                               napSessions: activityDayKey == selectedDayKey ? activityNapSessions : [],
                                workouts: activityDayKey == selectedDayKey ? workouts : [],
                                isLoading: activityDayKey != selectedDayKey)
             .id("pulse.activities")
@@ -2124,22 +2148,25 @@ struct LiquidTodayView: View {
         guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
         let selectedWorkouts = workoutRows.filter { $0.startTs >= from && $0.startTs < toExclusive }
 
-        // The daily list reuses the already-merged sleep cache. Decode only this day's session once
-        // during the load; never scan or decode the history from a scrolling view's body.
+        // Sleep & activity: same main-night / nap split as the Sleep tab. Never take
+        // `repo.sleeps.last` for the day — after #715 naps stay in that cache and an afternoon nap
+        // sorts last, which used to label a nap as Sleep and disagree with the Sleep tab.
         if !Task.isCancelled, selectedDayOffset == loadDayOffset,
            selectedDayKey == loadDayKey, sourceDayKey == loadDayKey {
             workouts = selectedWorkouts
-            let session = repo.sleeps.last {
+            let daySessions = repo.sleeps.filter {
                 cal.isDate(Date(timeIntervalSince1970: Double($0.endTs)), inSameDayAs: dayStart)
             }
-            activitySleepSession = session
-            if let session {
-                activitySleepMinutes = SleepView.decodeStages(session.stagesJSON)?.asleep
-                    ?? SleepView.decodeSegments(session.stagesJSON, sessionStart: session.effectiveStartTs)?.stages.asleep
-                    ?? day?.totalSleepMin
-            } else {
-                activitySleepMinutes = day?.totalSleepMin
-            }
+            let habitual = await repo.habitualMidsleepSec()
+            guard !Task.isCancelled, selectedDayOffset == loadDayOffset,
+                  selectedDayKey == loadDayKey, sourceDayKey == loadDayKey else { return }
+            let resolved = SleepView.resolveDaySleepActivities(
+                daySessions,
+                habitualMidsleepSec: habitual,
+                fallbackMainAsleepMinutes: day?.totalSleepMin)
+            activitySleepSession = resolved.mainSession
+            activitySleepMinutes = resolved.mainAsleepMinutes
+            activityNapSessions = resolved.napSessions
             activityDayKey = sourceDayKey
         }
 

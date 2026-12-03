@@ -4,6 +4,8 @@ import SwiftUI
 public enum PulseDashboardStyle {
     public static let backdropTop = Color(light: "#E6F3F1", dark: "#0A2026")
     public static let sleep = Color(light: "#507395", dark: "#7E9DBD")
+    /// Softer companion tint for same-day naps beside main sleep on Home.
+    public static let nap = Color(light: "#6E7C91", dark: "#A8B4C4")
     public static let recovery = Color(light: "#087F75", dark: "#23BFAE")
     public static let strain = Color(light: "#287AAF", dark: "#4098D0")
     public static let pagePadding: CGFloat = 20

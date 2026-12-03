@@ -393,7 +393,16 @@ struct StrandiOSApp: App {
                 // serialises itself, so overlapping with the sync this foreground also kicks off is safe.
                 Task { await model.runDeferredRescoreIfOwed() }
                 Task {
+                    #if DEBUG
+                    if PulseEnergyAudit.suspendsHealthSync {
+                        await PulseEnergyAudit.capture()
+                        return
+                    }
+                    #endif
                     health.refreshAuthIfPreviouslyGranted()
+                    #if DEBUG
+                    Task { await PulseEnergySourceAudit.captureIfRequested() }
+                    #endif
                     HealthWritebackBackgroundScheduler.updateSchedule(
                         isAuthorized: health.auth == .authorized)
                     await HealthSyncRefreshCoordinator.run(

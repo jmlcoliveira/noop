@@ -115,9 +115,8 @@ enum UnitPrefs {
         return raw == EffortScale.whoop.rawValue ? 0.21 : 1.0
     }
 
-    /// Whether the live-HR Live Activity (Lock Screen + Dynamic Island) may show, iOS only (#336).
-    /// Defaults to ON. The user can turn it off in Settings → Live notifications without digging into iOS
-    /// Settings — `liveActivityEnabled()` reads it default-true so an unset key keeps the old behaviour.
+    /// Whether a manually started workout may show heart rate on the Lock Screen and Dynamic Island.
+    /// The existing key preserves opt-outs. Its enabled value is scoped to workouts by the controller.
     static let liveActivityKey = "liveActivity.enabled"
     static func liveActivityEnabled() -> Bool {
         UserDefaults.standard.object(forKey: liveActivityKey) == nil

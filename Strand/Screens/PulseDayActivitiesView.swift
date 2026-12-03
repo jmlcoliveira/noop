@@ -4,18 +4,82 @@ import StrandAnalytics
 import WhoopStore
 import Foundation
 
+/// Pure row descriptors for Home's Sleep & activity list. Extracted so unit tests can pin titles /
+/// ordering without mounting SwiftUI.
+enum PulseDayActivityLogic {
+    struct Row: Equatable {
+        enum Kind: Equatable {
+            case sleep
+            case nap
+            case workout
+        }
+
+        let id: String
+        let kind: Kind
+        let title: String
+        let durationMinutes: Double?
+        let startTs: Int?
+        let endTs: Int?
+    }
+
+    /// Build sleep / nap rows for one Home day. Main uses the caller-resolved main night; naps are
+    /// labeled "Nap". When naps exist, the main row becomes "Main sleep" to match the Sleep tab split.
+    static func sleepRows(
+        dayKey: String,
+        mainSession: CachedSleepSession?,
+        mainAsleepMinutes: Double?,
+        napSessions: [CachedSleepSession]
+    ) -> [Row] {
+        var rows: [Row] = []
+        let hasNaps = !napSessions.isEmpty
+        if let mainSession {
+            rows.append(Row(
+                id: "sleep-\(mainSession.startTs)-\(mainSession.endTs)",
+                kind: .sleep,
+                title: hasNaps
+                    ? String(localized: "Main sleep")
+                    : String(localized: "Sleep"),
+                durationMinutes: mainAsleepMinutes,
+                startTs: mainSession.effectiveStartTs,
+                endTs: mainSession.endTs))
+        } else if let mainAsleepMinutes, mainAsleepMinutes > 0 {
+            rows.append(Row(
+                id: "sleep-summary-\(dayKey)",
+                kind: .sleep,
+                title: String(localized: "Sleep"),
+                durationMinutes: mainAsleepMinutes,
+                startTs: nil,
+                endTs: nil))
+        }
+
+        for nap in napSessions {
+            rows.append(Row(
+                id: "nap-\(nap.startTs)-\(nap.endTs)",
+                kind: .nap,
+                title: String(localized: "Nap"),
+                durationMinutes: SleepView.napDisplayMinutes(nap),
+                startTs: nap.effectiveStartTs,
+                endTs: nap.endTs))
+        }
+        return rows
+    }
+}
+
 /// A lightweight, chronological readout for the selected Home day.
 ///
-/// The caller supplies the already-resolved sleep session, its asleep duration, and that day's workouts.
-/// This view does no repository reads, day-window filtering, or sleep-stage decoding. The sleep row is
-/// intentionally read-only: `TabRoute.sleep` opens the latest Sleep page, which could mislabel a past day.
+/// The caller supplies the already-resolved main sleep session, any same-day naps, the main asleep
+/// duration, and that day's workouts. This view does no repository reads, day-window filtering, or
+/// main-vs-nap selection. The sleep rows are intentionally read-only: `TabRoute.sleep` opens the
+/// latest Sleep page, which could mislabel a past day.
 struct PulseDayActivitiesView: View {
     let selectedDayKey: String
-    /// The selected day's canonical/main sleep session, selected by local wake day by the caller.
+    /// The selected day's canonical/main sleep session (bridged main-night group), resolved by the caller.
     let sleepSession: CachedSleepSession?
-    /// Asleep minutes resolved by the caller from the matching stages, falling back to its DailyMetric.
+    /// Asleep minutes resolved by the caller from the main group's stages, falling back to its DailyMetric.
     /// This is not inferred from the session's in-bed start/end times.
     let totalSleepMinutes: Double?
+    /// Same-day naps outside the main-night group, already classified by the caller.
+    var napSessions: [CachedSleepSession] = []
     /// Workouts already loaded and scoped by the caller to the selected Home day.
     let workouts: [WorkoutRow]
     var isLoading = false
@@ -33,6 +97,7 @@ struct PulseDayActivitiesView: View {
     private struct ActivityItem: Identifiable {
         enum Kind {
             case sleep
+            case nap
             case workout(WorkoutRow)
         }
 
@@ -47,6 +112,11 @@ struct PulseDayActivitiesView: View {
         var workout: WorkoutRow? {
             guard case .workout(let row) = kind else { return nil }
             return row
+        }
+
+        var isNap: Bool {
+            if case .nap = kind { return true }
+            return false
         }
 
         var timeRange: String {
@@ -73,25 +143,21 @@ struct PulseDayActivitiesView: View {
 
     private var items: [ActivityItem] {
         var result: [ActivityItem] = []
-        if let sleepSession {
+        for row in PulseDayActivityLogic.sleepRows(
+            dayKey: selectedDayKey,
+            mainSession: sleepSession,
+            mainAsleepMinutes: totalSleepMinutes,
+            napSessions: napSessions
+        ) {
+            let kind: ActivityItem.Kind = row.kind == .nap ? .nap : .sleep
             result.append(ActivityItem(
-                id: "sleep-\(sleepSession.startTs)-\(sleepSession.endTs)",
-                kind: .sleep,
-                title: String(localized: "Sleep"),
-                duration: sleepDuration(totalSleepMinutes),
-                startTs: sleepSession.effectiveStartTs,
-                endTs: sleepSession.endTs,
-                tint: PulseDashboardStyle.sleep))
-        } else if let totalSleepMinutes, totalSleepMinutes > 0 {
-            // The daily total exists, but there is no session with honest start/end times to show.
-            result.append(ActivityItem(
-                id: "sleep-summary-\(selectedDayKey)",
-                kind: .sleep,
-                title: String(localized: "Sleep"),
-                duration: sleepDuration(totalSleepMinutes),
-                startTs: nil,
-                endTs: nil,
-                tint: PulseDashboardStyle.sleep))
+                id: row.id,
+                kind: kind,
+                title: row.title,
+                duration: sleepDuration(row.durationMinutes),
+                startTs: row.startTs,
+                endTs: row.endTs,
+                tint: row.kind == .nap ? PulseDashboardStyle.nap : PulseDashboardStyle.sleep))
         }
 
         for workout in workouts {
@@ -116,6 +182,10 @@ struct PulseDayActivitiesView: View {
         }
     }
 
+    private var hasSleepContent: Bool {
+        sleepSession != nil || (totalSleepMinutes ?? 0) > 0 || !napSessions.isEmpty
+    }
+
     var body: some View {
         let _ = clockFormatRaw
         let activityItems = items
@@ -135,7 +205,7 @@ struct PulseDayActivitiesView: View {
                     emptyMessage("No sleep or activities recorded for this day.", symbol: "moon.zzz.fill")
                 } else {
                     VStack(spacing: 0) {
-                        if sleepSession == nil && (totalSleepMinutes ?? 0) <= 0 {
+                        if !hasSleepContent {
                             emptyMessage("No sleep recorded for this day.", symbol: "moon.zzz.fill")
                         }
 
@@ -186,7 +256,7 @@ struct PulseDayActivitiesView: View {
                 if let workout = item.workout {
                     WorkoutTypeIcon(workoutType: workout.sport, size: PulseScreenStyle.activityIconSize, weight: .semibold, color: item.tint)
                 } else {
-                    Image(systemName: "moon.zzz.fill")
+                    Image(systemName: item.isNap ? "moon.fill" : "moon.zzz.fill")
                         .font(StrandFont.headline)
                         .foregroundStyle(item.tint)
                 }
@@ -203,8 +273,8 @@ struct PulseDayActivitiesView: View {
 
             VStack(alignment: .leading, spacing: NoopMetrics.space1) {
                 Text(item.title)
-                    .font(StrandFont.headline)
-                    .foregroundStyle(StrandPalette.textPrimary)
+                    .font(item.isNap ? StrandFont.subhead.weight(.semibold) : StrandFont.headline)
+                    .foregroundStyle(item.isNap ? StrandPalette.textSecondary : StrandPalette.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(item.timeRange)

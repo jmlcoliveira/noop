@@ -62,3 +62,9 @@ Release IPAs contain the app and widget, public assets, and capability requests.
 private signing keys, provisioning profiles, local signing configuration, personal databases, backups,
 or diagnostic exports. A public IPA may be downloaded, inspected, and re-signed by other users;
 repository licensing and upstream attribution continue to apply.
+
+## Free-account AltStore troubleshooting
+
+AltStore may show **Refreshed** while the icon still launches as expired, or a reinstall may open
+but lose Apple Health. Causes and the agent-replicable HealthKit App ID prime procedure are in
+[`docs/PULSE_ALTSTORE_SIGNING.md`](PULSE_ALTSTORE_SIGNING.md).
