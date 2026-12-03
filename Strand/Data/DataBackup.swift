@@ -72,11 +72,11 @@ enum DataBackup {
     static func runExport(checkpoint: @escaping () async -> Bool) async -> BackupResult {
         let dbPath: String
         do { dbPath = try StorePaths.defaultDatabasePath() }
-        catch { return .failure(String(localized: "Couldn't locate the NOOP database. \(error.localizedDescription)")) }
+        catch { return .failure(String(localized: "Couldn't locate the Pulse database. \(error.localizedDescription)")) }
 
         let dbURL = URL(fileURLWithPath: dbPath)
         guard FileManager.default.fileExists(atPath: dbPath) else {
-            return .failure(String(localized: "There's no NOOP data to export yet. Import or record some first."))
+            return .failure(String(localized: "There's no Pulse data to export yet. Import or record some first."))
         }
 
         // Flush the WAL so the single .sqlite carries everything. Required for ZIP (no sidecar
@@ -87,7 +87,7 @@ enum DataBackup {
 
         #if os(macOS)
         let panel = NSSavePanel()
-        panel.title = String(localized: "Export NOOP backup")
+        panel.title = String(localized: "Export Pulse backup")
         panel.prompt = String(localized: "Export")
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = defaultBackupName()
@@ -138,7 +138,7 @@ enum DataBackup {
     private struct ExportIntegrityFailure: LocalizedError {
         let complaint: String
         var errorDescription: String? {
-            String(localized: "the NOOP database failed its integrity check (SQLite reports: \(DatabaseIntegrity.readableComplaint(complaint))). A backup of it would not restore. Export the WHOOP-format CSV (Settings → Export data) to save what's still readable.")
+            String(localized: "the Pulse database failed its integrity check (SQLite reports: \(DatabaseIntegrity.readableComplaint(complaint))). A backup of it would not restore. Export the WHOOP-format CSV (Settings → Export data) to save what's still readable.")
         }
     }
 
@@ -222,11 +222,17 @@ enum DataBackup {
         verifyWrittenBackup(at: url) == .intact
     }
 
-    private static func writeVerifiedBackupZip(dbURL: URL, to dest: URL, settingsJSON: Data?) throws {
+    private static func writeVerifiedBackupZip(dbURL: URL, to dest: URL, settingsJSON: Data?,
+                                              preferencesJSON: Data? = nil,
+                                              stagingDirectory: URL? = nil,
+                                              compressionMethod: CompressionMethod = .deflate) throws {
         if let complaint = DatabaseIntegrity.quickCheckFailure(atPath: dbURL.path) {
             throw ExportIntegrityFailure(complaint: complaint)
         }
-        try writeBackupZip(dbURL: dbURL, to: dest, settingsJSON: settingsJSON, manifestJSON: currentManifestJSON())
+        try writeBackupZip(dbURL: dbURL, to: dest, settingsJSON: settingsJSON,
+                           manifestJSON: currentManifestJSON(), preferencesJSON: preferencesJSON,
+                           stagingDirectory: stagingDirectory,
+                           compressionMethod: compressionMethod)
         switch verifyWrittenBackup(at: dest) {
         case .intact:
             break
@@ -259,31 +265,42 @@ enum DataBackup {
         return Data(json.utf8)
     }
 
-    private static func writeBackupZip(dbURL: URL, to dest: URL, settingsJSON: Data?, manifestJSON: Data) throws {
+    private static func writeBackupZip(dbURL: URL, to dest: URL, settingsJSON: Data?, manifestJSON: Data,
+                                       preferencesJSON: Data? = nil,
+                                       stagingDirectory: URL? = nil,
+                                       compressionMethod: CompressionMethod = .deflate) throws {
         let archive = try Archive(url: dest, accessMode: .create)
-        try archive.addEntry(with: backupEntryName, fileURL: dbURL, compressionMethod: .deflate)
+        try archive.addEntry(with: backupEntryName, fileURL: dbURL, compressionMethod: compressionMethod)
         let fm = FileManager.default
         // Stage each JSON through a temp file so it uses the exact same file-URL addEntry idiom as the DB
         // entry (one container code path, no provider-API variant to drift).
+        let scratch = stagingDirectory ?? NoopScratch.directory()
         if let settingsJSON {
-            let tmpJSON = NoopScratch.file("settings-\(UUID().uuidString).json")
+            let tmpJSON = scratch.appendingPathComponent("settings-\(UUID().uuidString).json")
             try settingsJSON.write(to: tmpJSON)
             defer { try? fm.removeItem(at: tmpJSON) }
-            try archive.addEntry(with: BackupSettings.entryName, fileURL: tmpJSON, compressionMethod: .deflate)
+            try archive.addEntry(with: BackupSettings.entryName, fileURL: tmpJSON, compressionMethod: compressionMethod)
+        }
+        if let preferencesJSON {
+            let tmpJSON = scratch.appendingPathComponent("preferences-\(UUID().uuidString).json")
+            try preferencesJSON.write(to: tmpJSON)
+            defer { try? fm.removeItem(at: tmpJSON) }
+            try archive.addEntry(with: CloudBackupPreferences.entryName, fileURL: tmpJSON,
+                                 compressionMethod: compressionMethod)
         }
         // #1410: manifest LAST (after the DB + optional settings) and ALWAYS written — even a legacy
         // nil-settings backup states which build produced it.
-        let tmpManifest = NoopScratch.file("manifest-\(UUID().uuidString).json")
+        let tmpManifest = scratch.appendingPathComponent("manifest-\(UUID().uuidString).json")
         try manifestJSON.write(to: tmpManifest)
         defer { try? fm.removeItem(at: tmpManifest) }
-        try archive.addEntry(with: BackupManifest.entryName, fileURL: tmpManifest, compressionMethod: .deflate)
+        try archive.addEntry(with: BackupManifest.entryName, fileURL: tmpManifest, compressionMethod: compressionMethod)
     }
 
     /// This device's whitelisted profile/display settings (see `BackupSettings.whitelist`) as the
     /// `settings.json` payload, or nil when nothing whitelisted was ever set (a fresh install then
     /// exports a legacy DB-only ZIP, which is the right degrade). UserDefaults is thread-safe, so
     /// the detached export tasks may call this off the main actor.
-    private static func currentSettingsJSON() -> Data? {
+    static func currentSettingsJSON() -> Data? {
         var values = BackupSettings.snapshot(from: .standard)
         // #1361: bridge the user's custom journal BEHAVIOURS into the whitelisted `journal.customBehaviors`
         // as a newline-joined name list (byte-identical to Android's `noop.journalCustomQuestions`). The
@@ -306,11 +323,11 @@ enum DataBackup {
     static func writeBackup(checkpoint: @escaping () async -> Bool, to dest: URL) async -> BackupResult {
         let dbPath: String
         do { dbPath = try StorePaths.defaultDatabasePath() }
-        catch { return .failure(String(localized: "Couldn't locate the NOOP database. \(error.localizedDescription)")) }
+        catch { return .failure(String(localized: "Couldn't locate the Pulse database. \(error.localizedDescription)")) }
 
         let dbURL = URL(fileURLWithPath: dbPath)
         guard FileManager.default.fileExists(atPath: dbPath) else {
-            return .failure(String(localized: "There's no NOOP data to export yet."))
+            return .failure(String(localized: "There's no Pulse data to export yet."))
         }
         // Flush the WAL into the single file (same requirement as the interactive export: a single-file
         // ZIP has no sidecar fallback, so committed pages still in the WAL would otherwise be absent).
@@ -351,11 +368,11 @@ enum DataBackup {
     static func runImport(allowOversize: Bool = false) async -> BackupResult {
         let dbPath: String
         do { dbPath = try StorePaths.defaultDatabasePath() }
-        catch { return .failure(String(localized: "Couldn't locate the NOOP database. \(error.localizedDescription)")) }
+        catch { return .failure(String(localized: "Couldn't locate the Pulse database. \(error.localizedDescription)")) }
 
         #if os(macOS)
         let panel = NSOpenPanel()
-        panel.title = String(localized: "Import NOOP backup")
+        panel.title = String(localized: "Import Pulse backup")
         panel.prompt = String(localized: "Import")
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -395,7 +412,7 @@ enum DataBackup {
     static func restore(from pickedSource: URL) -> BackupResult {
         let dbPath: String
         do { dbPath = try StorePaths.defaultDatabasePath() }
-        catch { return .failure(String(localized: "Couldn't locate the NOOP database. \(error.localizedDescription)")) }
+        catch { return .failure(String(localized: "Couldn't locate the Pulse database. \(error.localizedDescription)")) }
         return restore(from: pickedSource, toDatabaseAt: dbPath)
     }
 
@@ -447,7 +464,7 @@ enum DataBackup {
 
         // Validate: must be a real SQLite database (magic header "SQLite format 3\0").
         guard isSQLiteFile(at: source) else {
-            return .failure(String(localized: "That file isn't a NOOP backup. It doesn't look like a SQLite database."))
+            return .failure(String(localized: "That file isn't a Pulse backup. It doesn't look like a SQLite database."))
         }
 
         // Reject any backup that isn't a clean GRDB (this-app) backup. The magic check passes for ANY
@@ -459,7 +476,7 @@ enum DataBackup {
         let origin = backupOrigin(of: backupTables)
         let holdsData = backupTables.contains("device") || backupTables.contains("hrSample")
         if origin == .android || (origin == .unknown && holdsData) {
-            return .failure(String(localized: "This isn't a NOOP backup from this app. It's missing the migration bookkeeping a NOOP backup carries (it looks like an Android backup or another app's database), and restoring it would strand your store. To move your history across platforms, export the WHOOP-format CSV on the other device (Settings → Export data) and import that here, or import your original WHOOP / Apple Health export."))
+            return .failure(String(localized: "This isn't a Pulse backup from this app. It's missing the migration bookkeeping a Pulse backup carries (it looks like an Android backup or another app's database), and restoring it would strand your store. To move your history across platforms, export the WHOOP-format CSV on the other device (Settings → Export data) and import that here, or import your original WHOOP / Apple Health export."))
         }
 
         // #1014 defence-in-depth: both gates above read only the FIRST pages of the file — the
@@ -549,24 +566,7 @@ enum DataBackup {
             // and plain-SQLite backups have no `settings.json` (extractedDir nil / entry absent) and
             // restore exactly as before — no settings, no error. A malformed settings entry degrades
             // to "fewer keys applied" inside BackupSettings.decode; it can never fail the restore.
-            if let extractedDir {
-                let settingsURL = extractedDir.appendingPathComponent(BackupSettings.entryName)
-                if let data = try? Data(contentsOf: settingsURL) {
-                    let decoded = BackupSettings.decode(data)
-                    BackupSettings.apply(decoded, to: settingsDefaults)
-                    // #1361: restore custom journal behaviours. `JournalCatalogStore` is @MainActor and
-                    // this runs off it, so write the restored names to the legacy `journal.customQuestions`
-                    // array, clear any stale hidden list, and drop the v2 items blob — on the relaunch a
-                    // restore forces, the store's init migrates those names into fresh v2 items (the same
-                    // path a pre-v2 install takes). Only when the backup carried them.
-                    if let joined = decoded["journal.customBehaviors"] as? String {
-                        let names = joined.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-                        settingsDefaults.set(names, forKey: JournalCatalogBackupKeys.legacyCustom)
-                        settingsDefaults.set([String](), forKey: JournalCatalogBackupKeys.legacyHidden)
-                        settingsDefaults.removeObject(forKey: JournalCatalogBackupKeys.items)
-                    }
-                }
-            }
+            if let extractedDir { applyExtractedSettings(from: extractedDir, to: settingsDefaults) }
             // #57 debug: record when a restore swapped the DB, so the export can correlate a restore with a
             // later write stall (a restore not followed by a relaunch is the #57 failure).
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "backup.lastRestoreAt")
@@ -576,11 +576,72 @@ enum DataBackup {
         }
     }
 
+    static func applyExtractedSettings(from directory: URL, to defaults: UserDefaults = .standard) {
+        let settingsURL = directory.appendingPathComponent(BackupSettings.entryName)
+        guard let data = try? Data(contentsOf: settingsURL) else { return }
+        let decoded = BackupSettings.decode(data)
+        BackupSettings.apply(decoded, to: defaults)
+        // The journal catalog remigrates the restored names when the app starts.
+        if let joined = decoded["journal.customBehaviors"] as? String {
+            let names = joined.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+            defaults.set(names, forKey: JournalCatalogBackupKeys.legacyCustom)
+            defaults.set([String](), forKey: JournalCatalogBackupKeys.legacyHidden)
+            defaults.removeObject(forKey: JournalCatalogBackupKeys.items)
+        }
+    }
+
+    #if os(iOS)
+    /// The cloud path wraps a verified stored ZIP in lossless compression before encryption.
+    static func writeCloudArchive(database: URL, settingsJSON: Data?, preferencesJSON: Data,
+                                  to destination: URL) throws {
+        let size = try database.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard Int64(size) <= maxBackupSQLiteBytes else { throw BackupArchiveError.entryTooLarge(backupEntryName) }
+        _ = try CloudBackupPreferences.decode(preferencesJSON)
+        try writeVerifiedBackupZip(dbURL: database, to: destination, settingsJSON: settingsJSON,
+                                   preferencesJSON: preferencesJSON,
+                                   stagingDirectory: destination.deletingLastPathComponent(), compressionMethod: .none)
+        let written = try Archive(url: destination, accessMode: .read)
+        guard let entry = written[CloudBackupPreferences.entryName], entry.type == .file,
+              entry.uncompressedSize == UInt64(preferencesJSON.count) else { throw BackupWriteIncomplete() }
+        var bytes = Data()
+        let checksum = try written.extract(entry) { chunk in
+            guard chunk.count <= preferencesJSON.count - bytes.count else { throw BackupWriteIncomplete() }
+            bytes.append(chunk)
+        }
+        guard checksum == entry.checksum, bytes == preferencesJSON else { throw BackupWriteIncomplete() }
+    }
+
+    static func extractCloudArchive(_ archive: URL, into directory: URL) throws -> URL {
+        try extractBackupZip(at: archive, into: directory, verifyChecksum: true)
+        _ = try readExtractedCloudPreferences(from: directory)
+        let database = directory.appendingPathComponent(backupEntryName)
+        guard isSQLiteFile(at: database), backupOrigin(of: sqliteTableNames(at: database)) == .mac else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if let complaint = DatabaseIntegrity.quickCheckFailure(atPath: database.path) {
+            throw ExportIntegrityFailure(complaint: complaint)
+        }
+        return database
+    }
+
+    static func readExtractedCloudPreferences(from directory: URL) throws -> CloudBackupPreferences? {
+        let url = directory.appendingPathComponent(CloudBackupPreferences.entryName)
+        do {
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            let data = try input.read(upToCount: CloudBackupPreferences.maxBytes + 1) ?? Data()
+            return try CloudBackupPreferences.decode(data)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+    }
+    #endif
+
     // MARK: - Helpers
 
     /// Canonical entry name for the SQLite inside a `.noopbak` ZIP. Matches the Android exporter so
     /// a backup produced on either platform restores on the other.
-    private static let backupEntryName = "noop-backup.sqlite"
+    static let backupEntryName = "noop-backup.sqlite"
 
     private enum BackupArchiveError: LocalizedError {
         case entryTooLarge(String)
@@ -598,7 +659,7 @@ enum DataBackup {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        return "NOOP-backup-\(f.string(from: Date())).noopbak"
+        return "Pulse-backup-\(f.string(from: Date())).noopbak"
     }
 
     private static func timestamp() -> String {
@@ -675,26 +736,37 @@ enum DataBackup {
     /// Unknown files are ignored, and each accepted entry is streamed through an uncompressed-size cap
     /// before it lands on disk.
     private static func extractBackupZip(at zipURL: URL, into destDir: URL,
-                                         allowOversize: Bool = false) throws {
+                                         allowOversize: Bool = false, verifyChecksum: Bool = false) throws {
         let archive = try Archive(url: zipURL, accessMode: .read)
-        for entry in archive where entry.type == .file {
-            let name = (entry.path as NSString).lastPathComponent
+        var acceptedEntries = Set<String>()
+        for entry in archive {
+            let path = verifyChecksum ? entry.path.replacingOccurrences(of: "\\", with: "/") : entry.path
+            let name = (path as NSString).lastPathComponent
             let limit: Int64
             switch name {
             case backupEntryName:
                 limit = allowOversize ? Int64.max : maxBackupSQLiteBytes
             case BackupSettings.entryName:
                 limit = maxBackupSettingsBytes
+            case CloudBackupPreferences.entryName where verifyChecksum:
+                limit = Int64(CloudBackupPreferences.maxBytes)
             default:
                 continue
             }
+            if verifyChecksum {
+                guard entry.type == .file, name == entry.path, acceptedEntries.insert(name).inserted else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                guard entry.uncompressedSize <= UInt64(limit) else { throw BackupArchiveError.entryTooLarge(name) }
+            }
+            guard entry.type == .file else { continue }
             let out = destDir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: out.path) { try FileManager.default.removeItem(at: out) }
             FileManager.default.createFile(atPath: out.path, contents: nil)
             let handle = try FileHandle(forWritingTo: out)
             defer { try? handle.close() }
             var written: Int64 = 0
-            _ = try archive.extract(entry) { data in
+            let checksum = try archive.extract(entry) { data in
                 let next = written + Int64(data.count)
                 guard next <= limit else {
                     try? handle.close()
@@ -703,6 +775,9 @@ enum DataBackup {
                 }
                 try handle.write(contentsOf: data)
                 written = next
+            }
+            if verifyChecksum && (UInt64(written) != entry.uncompressedSize || checksum != entry.checksum) {
+                throw CocoaError(.fileReadCorruptFile)
             }
         }
     }

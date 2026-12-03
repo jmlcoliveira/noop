@@ -258,6 +258,10 @@ def inspect_ipa(ipa_path: Path) -> IPAMetadata:
         app_entitlements = _read_entitlements(archive, f"{app_root}/{app_executable}")
         widget_entitlements = _read_entitlements(archive, f"{widget_root}/{widget_executable}")
 
+        for capability in ("com.apple.developer.healthkit", "com.apple.developer.healthkit.background-delivery"):
+            if app_entitlements.get(capability) is not True:
+                raise UpdateError(f"app signed entitlements do not enable {capability}")
+
         for context, entitlements in (("app", app_entitlements), ("widget", widget_entitlements)):
             groups = entitlements.get("com.apple.security.application-groups")
             if not isinstance(groups, list) or APP_GROUP_ID not in groups:
@@ -310,9 +314,10 @@ def _base_app() -> dict[str, Any]:
         "subtitle": "An offline-first companion for your WHOOP strap.",
         "localizedDescription": (
             "Pulse is an independent iPhone companion for a WHOOP strap you own. "
-            "Strap metrics are computed and stored on-device, without a Pulse account or "
-            "Pulse-operated cloud service. Optional integrations may contact services you "
-            "configure. Pulse is not affiliated with WHOOP. "
+            "Strap metrics are computed and stored on-device. An optional Pulse account enables "
+            "cloud backup and recovery; recording and scoring work without an account. Choose "
+            "account protection without a separate key, or recovery-key encryption. Optional integrations may contact "
+            "services you configure. Pulse is not affiliated with WHOOP. "
             "Source: https://github.com/jmlcoliveira/noop"
         ),
         "iconURL": SOURCE_ICON,

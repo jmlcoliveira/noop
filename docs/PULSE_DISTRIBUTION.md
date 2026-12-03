@@ -45,3 +45,9 @@ This command changes only the local JSON file. It never uploads, creates a relea
 - App Group: `group.dev.pulse.companion.noop.staging`
 - Source: `dev.pulse.companion.altstore`
 
+## Free-account AltStore troubleshooting
+
+AltStore may show **Refreshed** while the icon still launches as expired, or a reinstall may open
+but lose Apple Health. Causes and the agent-replicable HealthKit App ID prime procedure are in
+[`docs/PULSE_ALTSTORE_SIGNING.md`](PULSE_ALTSTORE_SIGNING.md).
+

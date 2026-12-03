@@ -1,5 +1,11 @@
 # Contributing to NOOP
 
+> This repository is the iPhone-focused Pulse fork. Its owner has authorized optional account-based
+> backup and restore, with a choice of account protection or encryption on the iPhone using a recovery
+> code. The account-protected mode lets the backup service read the archive. That fork-specific
+> exception supersedes the upstream cloud and account restrictions only for backup. Keep recording
+> and analytics independent of network availability. [Pulse cloud backup](PULSE_CLOUD_BACKUP.md)
+
 NOOP is a standalone, fully **offline** companion app for WHOOP straps (4.0 and 5.0). It pairs
 directly with the strap over Bluetooth Low Energy, stores everything on-device in SQLite, imports
 WHOOP CSV exports and Apple Health exports, and computes recovery / strain / HRV / sleep locally —

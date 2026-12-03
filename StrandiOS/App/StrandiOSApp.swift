@@ -37,6 +37,7 @@ struct StrandiOSApp: App {
     /// double-tap handler. See `LiftSessionController`.
     @StateObject private var liftSession: LiftSessionController
     @Environment(\.scenePhase) private var scenePhase
+    @State private var appliedRestoredIcon = false
     /// Appearance preference (System/Light/Dark). Default follows the OS; the Settings picker writes it.
     @AppStorage(AppearanceMode.storageKey) private var appearanceRaw = AppearanceMode.dark.rawValue
     /// Chart data-colour style (Titanium / Classic throwback). Re-colours gauges + charts.
@@ -52,6 +53,7 @@ struct StrandiOSApp: App {
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
 
     init() {
+        CloudBackupSnapshot.applyPendingRestoreAtLaunch()
         // #1008: pin the pre-change Overnight-only default for existing installs before
         // anything reads it. Idempotent; a no-op on fresh installs and after the first launch.
         PuffinExperiment.migrateContinuousHrvOvernightDefault()
@@ -149,6 +151,12 @@ struct StrandiOSApp: App {
             await model?.checkStrapNotSeen()
         })
         StaleBatteryBackgroundScheduler.schedule()
+        PulseCloudBackupCoordinator.localWorkInProgress = { [weak model, weak liftSession] in
+            guard let model else { return false }
+            return model.activeWorkout != nil || liftSession?.isActive == true
+                || model.live.backfilling || model.intelligence.computing
+        }
+        PulseCloudBackupScheduler.register()
         let bridge = HealthKitBridge(
             repo: model.repo,
             appleDeviceId: model.appleDeviceId,
@@ -347,6 +355,16 @@ struct StrandiOSApp: App {
         // safe no-op until the user opts in.
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
+                PulseCloudBackupCoordinator.shared.appBecameActive()
+                if !appliedRestoredIcon, CloudBackupSnapshot.lastRestoreOutcome == .restored {
+                    appliedRestoredIcon = true
+                    let target = UserDefaults.standard.bool(forKey: "appIcon.alt") ? "AppIcon-Navy" : nil
+                    if UIApplication.shared.supportsAlternateIcons, UIApplication.shared.alternateIconName != target {
+                        Task { @MainActor in
+                            try? await UIApplication.shared.setAlternateIconName(target)
+                        }
+                    }
+                }
                 CoachBriefScheduler.activateIfEnabled { await model.coach.generateBrief() }
                 model.drainPendingIntents(router: router)
                 // iOS starts a Lift Log banner only for an app on screen, so a banner lost while NOOP was in
@@ -375,7 +393,16 @@ struct StrandiOSApp: App {
                 // serialises itself, so overlapping with the sync this foreground also kicks off is safe.
                 Task { await model.runDeferredRescoreIfOwed() }
                 Task {
+                    #if DEBUG
+                    if PulseEnergyAudit.suspendsHealthSync {
+                        await PulseEnergyAudit.capture()
+                        return
+                    }
+                    #endif
                     health.refreshAuthIfPreviouslyGranted()
+                    #if DEBUG
+                    Task { await PulseEnergySourceAudit.captureIfRequested() }
+                    #endif
                     HealthWritebackBackgroundScheduler.updateSchedule(
                         isAuthorized: health.auth == .authorized)
                     await HealthSyncRefreshCoordinator.run(
@@ -392,6 +419,7 @@ struct StrandiOSApp: App {
                     await watch.pushLatest(from: model)
                 }
             } else if phase == .background {
+                PulseCloudBackupCoordinator.shared.updateBackgroundSchedule()
                 // Re-submit on every transition because iOS may discard an old best-effort request.
                 HealthWritebackBackgroundScheduler.updateSchedule(
                     isAuthorized: health.auth == .authorized)
@@ -537,7 +565,10 @@ private struct iOSRootView: View {
                 UpdateWatch.runIfDue(currentVersion: UpdateWatch.installedVersion, sideloadHint: true)
             }
         }
-        .onChange(of: acceptedTerms) { _, _ in showWhatsNewIfDue() }
+        .onChange(of: acceptedTerms) { _, version in
+            showWhatsNewIfDue()
+            if version == Terms.currentVersion { PulseCloudBackupCoordinator.shared.appBecameActive() }
+        }
     }
 
     /// DEBUG: launched with --demo-seed, skip the first-run gates (onboarding / terms / What's New) so the

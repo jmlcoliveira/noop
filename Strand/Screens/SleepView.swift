@@ -7,6 +7,17 @@ import WhoopStore
 import UIKit
 #endif
 
+/// Pure day-scoped main/nap split for Home's Sleep & activity list. Equatable so unit tests can pin
+/// the selection without mounting SwiftUI.
+struct DaySleepActivityResolution: Equatable {
+    /// Display session for the main night (single real block, or a synthetic bridged span).
+    let mainSession: CachedSleepSession?
+    /// Decoded asleep minutes across the main group, or the caller-supplied daily fallback.
+    let mainAsleepMinutes: Double?
+    /// Blocks outside the main group, ascending by effective onset.
+    let napSessions: [CachedSleepSession]
+}
+
 // MARK: - SleepView
 //
 // Whoop-sleep clarity on the locked Noop component system. Scannable in two seconds:
@@ -73,11 +84,11 @@ struct SleepView: View {
     /// `decodedNight` JSON-decodes, which must never run per body pass (1Hz HR ticks). (#160)
     @State private var navNight: Night?
 
-    /// Every sleep BLOCK across both sources, UN-deduplicated (`repo.allSleepSessions`) — `repo.sleeps`
-    /// keeps one winner per night for the dashboard, collapsing split-sleep days (a nap + a main
-    /// sleep on the same day) into a single block. The hero groups these by day (`navDays`) and
-    /// merges each day into one Night, so a split day reads as one correctly-totalled night with the
-    /// gaps preserved. Oldest→newest. Falls back to `repo.sleeps` until loaded. (#170)
+    /// Every sleep BLOCK across both sources (`repo.allSleepSessions`). `repo.sleeps` keeps every
+    /// same-day block after merge (#715) — main night and naps alike — sorted by start; it is NOT a
+    /// one-winner-per-night collapse. The hero groups these by end day (`navDays`) and merges each
+    /// day's main-night group into one Night, so a split day reads as one correctly-totalled night
+    /// with the gaps preserved. Oldest→newest. Falls back to `repo.sleeps` until loaded. (#170 / #715)
     @State private var allSessions: [CachedSleepSession] = []
     /// `navDays` memoized, rebuilt where `model` is.
     ///
@@ -324,7 +335,7 @@ struct SleepView: View {
             .sheet(item: $addNap) { seed in
                 SleepTimeEditor(bedTs: seed.bedTs, wakeTs: seed.wakeTs,
                                 title: "Add a nap",
-                                blurb: "Pick when the nap started and ended. NOOP stages it from your data as its own session, separate from the night's sleep.",
+                                blurb: "Pick when the nap started and ended. Pulse stages it from your data as its own session, separate from the night's sleep.",
                                 bedLabel: "Nap started", wakeLabel: "Nap ended") { startTs, endTs in
                     await repo.addManualNap(startTs: startTs, endTs: endTs)
                     // Re-score so the day's aggregates pick up the new session, exactly like an edit.
@@ -415,7 +426,7 @@ struct SleepView: View {
         // tombstone, so only it gets the "won't detect ... again" wording. (#65 banner honesty.)
         let message = banner.snapshot.session.userEdited
             ? String(localized: "Sleep deleted.")
-            : String(localized: "Sleep deleted. NOOP won't detect sleep between \(clockTime(banner.displayStart)) and \(clockTime(banner.windowEnd)) again.")
+            : String(localized: "Sleep deleted. Pulse won't detect sleep between \(clockTime(banner.displayStart)) and \(clockTime(banner.windowEnd)) again.")
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: "moon.zzz")
                 .font(.system(size: 14, weight: .semibold))
@@ -1820,7 +1831,7 @@ struct SleepView: View {
     // MARK: - Derived model
 
     /// The browsable block list: every sleep session un-deduplicated (incl. same-day naps / split
-    /// sleep). Falls back to `repo.sleeps` (one-per-night) until the fuller list loads, so the hero
+    /// sleep). Falls back to `repo.sleeps` (every same-day block after #715) until the fuller list loads, so the hero
     /// is never empty during the first frame. (#170)
     private var navSessions: [CachedSleepSession] {
         allSessions.isEmpty ? repo.sleeps : allSessions
@@ -1904,6 +1915,64 @@ struct SleepView: View {
     static func isNap(_ s: CachedSleepSession, main: CachedSleepSession?) -> Bool {
         guard let main else { return false }
         return s.startTs != main.startTs
+    }
+
+    /// Home / glance resolution of one local end-day's sleep blocks into the bridged main night plus
+    /// naps outside that group — the same split Sleep tab and `AnalyticsEngine.analyzeDay` use.
+    /// Callers must pass only that day's sessions (already filtered by wake/end day). Never pick
+    /// `sessions.last`: after #715 a later nap sorts last and would silently replace the main night.
+    static func resolveDaySleepActivities(
+        _ sessions: [CachedSleepSession],
+        habitualMidsleepSec: Int? = nil,
+        fallbackMainAsleepMinutes: Double? = nil
+    ) -> DaySleepActivityResolution {
+        let group = mainNightGroup(sessions, habitualMidsleepSec: habitualMidsleepSec)
+        let mainStarts = Set(group.map(\.startTs))
+        let naps = sessions
+            .filter { !mainStarts.contains($0.startTs) }
+            .sorted { $0.effectiveStartTs < $1.effectiveStartTs }
+
+        let mainSession: CachedSleepSession?
+        if group.count == 1, let only = group.first {
+            mainSession = only
+        } else if let first = group.first, let last = group.last {
+            // Bridged biphasic/interrupted night: one display row spanning the whole group.
+            mainSession = CachedSleepSession(
+                startTs: first.effectiveStartTs,
+                endTs: last.endTs,
+                efficiency: nil,
+                restingHr: nil,
+                avgHrv: nil,
+                stagesJSON: nil)
+        } else {
+            mainSession = nil
+        }
+
+        let decodedMain = group.reduce(0.0) {
+            $0 + decodedAsleepMinutes($1.stagesJSON, effectiveStartTs: $1.effectiveStartTs)
+        }
+        let mainAsleep: Double?
+        if decodedMain > 0 {
+            mainAsleep = decodedMain
+        } else if let fallback = fallbackMainAsleepMinutes, fallback > 0 {
+            mainAsleep = fallback
+        } else {
+            mainAsleep = nil
+        }
+
+        return DaySleepActivityResolution(
+            mainSession: mainSession,
+            mainAsleepMinutes: mainAsleep,
+            napSessions: naps)
+    }
+
+    /// Display minutes for a nap row: prefer decoded asleep stages, else the in-bed clock span so a
+    /// stage-less nap still shows a duration (mirrors the Sleep tab nap list's non-blank duration).
+    static func napDisplayMinutes(_ session: CachedSleepSession) -> Double? {
+        let decoded = decodedAsleepMinutes(session.stagesJSON, effectiveStartTs: session.effectiveStartTs)
+        if decoded > 0 { return decoded }
+        let clock = Double(session.endTs - session.effectiveStartTs) / 60.0
+        return clock > 0 ? clock : nil
     }
 
     // MARK: - Why-this-is-your-main-sleep explainer (COMPONENT 1, spec 2026-06-20)
@@ -2552,9 +2621,9 @@ struct SleepMarkCard: View {
                         .font(StrandFont.footnote)
                         .foregroundStyle(StrandPalette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: NoopMetrics.gap) {
-                        // Routed through the unified NoopButton system so the two marks sit identically
-                        // (sentence-case label, leading icon at 8pt, controlHeight=48, no glow).
+                    // Stacked full-width — a side-by-side pair truncates "Going to sleep" on phone
+                    // widths under NoopButton's single-line + 0.9 scale floor.
+                    VStack(spacing: NoopMetrics.gap) {
                         NoopButton("Going to sleep", systemImage: "moon.zzz.fill",
                                    kind: .secondary, fullWidth: true) { logMark(.bedtime) }
                             .accessibilityLabel("Log going to sleep")
@@ -2652,7 +2721,7 @@ private struct SleepFreshnessNote: View {
             SyncingHistoryNote(chunks: live.syncChunksThisSession)
         case .calculating:
             DataPendingNote(title: "Calculating last night's sleep…",
-                            message: "Your strap history is in. NOOP is detecting and staging the night now.",
+                            message: "Your strap history is in. Pulse is detecting and staging the night now.",
                             symbol: "waveform.path.ecg")
         case .syncFailed:
             DataPendingNote(title: "Last night's sleep hasn't synced",
@@ -2660,11 +2729,11 @@ private struct SleepFreshnessNote: View {
                             symbol: "exclamationmark.arrow.triangle.2.circlepath")
         case .awaitingSync:
             DataPendingNote(title: "Waiting for last night's sleep",
-                            message: "Connect the strap and sync its history. NOOP will calculate the night when the overnight data arrives.",
+                            message: "Connect the strap and sync its history. Pulse will calculate the night when the overnight data arrives.",
                             symbol: "arrow.triangle.2.circlepath")
         case .notDetected:
             DataPendingNote(title: "Last night's sleep wasn't detected",
-                            message: "Sync finished, but NOOP couldn't confidently identify a sleep window. Keep the strap connected and try Sync again; the older night below is still your latest detected sleep.",
+                            message: "Sync finished, but Pulse couldn't confidently identify a sleep window. Keep the strap connected and try Sync again; the older night below is still your latest detected sleep.",
                             symbol: "moon.zzz")
         case nil:
             EmptyView()
@@ -2928,7 +2997,7 @@ private struct SleepTimeEditor: View {
             // A detected night is tombstoned so it won't re-detect; a userEdited/nap row writes no
             // tombstone, so its copy drops that (false) promise. Mirrors the undo banner. (#65)
             Text(suppressesReDetection
-                 ? "Removes this recorded sleep and recomputes the day without it. NOOP won't re-detect sleep in this window. You can undo for a few seconds after."
+                 ? "Removes this recorded sleep and recomputes the day without it. Pulse won't re-detect sleep in this window. You can undo for a few seconds after."
                  : "Removes this sleep and recomputes the day without it. You can undo for a few seconds after.")
         }
     }

@@ -65,6 +65,7 @@ struct LiquidTodayView: View {
     @State private var stepsEst: Double?           // steps_est, day-keyed to the selected day (fallback)
     @State private var importedStepsDay: Int?      // Apple Health steps for the selected day (middle tier)
     @State private var importedActiveKcalDay: Double?  // #616: Apple Health active energy for the day (calorie fallback)
+    @State private var activeEnergyByDay: [String: Double] = [:] // derived total, with raw AppleDaily fallback
     @State private var weightKg: Double?           // #204: Apple Health weight ?: profile fallback
     @State private var hrValues: [Double] = []     // hrBuckets since midnight → 5-min means
     /// Line identity for [hrValues], from the bucket timestamps this used to discard (#2082).
@@ -107,15 +108,35 @@ struct LiquidTodayView: View {
     private var sectionOrder: [TodaySection] {
         var sections = TodayLayoutPrefs.visibleOrder(orderRaw: sectionOrderRaw, hiddenRaw: hiddenSectionsRaw)
         #if os(iOS)
-        // Pulse's default places the daily activity list under the overview. Saved custom layouts
-        // keep their existing order and visibility.
-        if sectionOrderRaw.trimmingCharacters(in: .whitespaces).isEmpty,
-           let index = sections.firstIndex(of: .workouts), sections.contains(.hero) {
-            sections.remove(at: index)
-            if let heroIndex = sections.firstIndex(of: .hero) { sections.insert(.workouts, at: heroIndex + 1) }
+        // Pulse's default Home density: overview → Sleep & activity → Synthesis → Key Metrics,
+        // then the BETA Start-session row. That keeps Start workout (in the hero) from competing
+        // with Start session immediately below. Saved custom layouts keep their order/visibility.
+        if sectionOrderRaw.trimmingCharacters(in: .whitespaces).isEmpty {
+            if let index = sections.firstIndex(of: .workouts), sections.contains(.hero) {
+                sections.remove(at: index)
+                if let heroIndex = sections.firstIndex(of: .hero) {
+                    sections.insert(.workouts, at: heroIndex + 1)
+                }
+            }
+            if let liveIndex = sections.firstIndex(of: .liveSession) {
+                sections.remove(at: liveIndex)
+                if let keyMetricsIndex = sections.firstIndex(of: .keyMetrics) {
+                    sections.insert(.liveSession, at: keyMetricsIndex + 1)
+                } else if let synthesisIndex = sections.firstIndex(of: .synthesis) {
+                    sections.insert(.liveSession, at: synthesisIndex + 1)
+                } else {
+                    sections.append(.liveSession)
+                }
+            }
         }
         #endif
         return sections
+    }
+
+    /// Pulse hero shows a one-liner only when Synthesis is hidden — otherwise both cards repeat
+    /// the same readiness tip back-to-back.
+    private var showsPulseHeroInsight: Bool {
+        !sectionOrder.contains(.synthesis)
     }
     // #430 parity: the Key-Metrics grid honours the SAME editor selection/order + Detailed-tiles switch as
     // Android (byte-identical @AppStorage keys). `kSparks` holds the trailing-30-day series the detailed
@@ -173,6 +194,7 @@ struct LiquidTodayView: View {
     @State private var cachedStaleNightCount: Int?
     @State private var activitySleepSession: CachedSleepSession?
     @State private var activitySleepMinutes: Double?
+    @State private var activityNapSessions: [CachedSleepSession] = []
     @State private var activityDayKey: String?
     /// The Charge hero's resolved state (#543 carry + the honest label), resolved ONCE in load() alongside
     /// the other caches. It composes `TodayView.lastScoredRecoveryDay`, which is O(days) — exactly the scan
@@ -820,10 +842,10 @@ struct LiquidTodayView: View {
         VStack(alignment: .leading, spacing: NoopMetrics.space6) {
             HStack(alignment: .top, spacing: PulseDashboardStyle.ringSpacing) {
                 NavigationLink(value: TabRoute.metric(HeroRingMetric.rest)) {
-                    PulseScoreSummary(label: String(localized: "Sleep"), systemImage: "moon.fill",
+                    PulseScoreSummary(label: String(localized: "Rest"), systemImage: "moon.fill",
                                       score: restScore, tint: PulseDashboardStyle.sleep)
                 }
-                .accessibilityHint("Opens the sleep summary")
+                .accessibilityHint("Opens the rest summary")
 
                 NavigationLink(value: TabRoute.metric(HeroRingMetric.charge)) {
                     PulseScoreSummary(label: String(localized: "Recovery"), systemImage: "heart.circle.fill",
@@ -844,20 +866,22 @@ struct LiquidTodayView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(alignment: .top, spacing: NoopMetrics.space3) {
-                Image(systemName: "sparkle")
-                    .font(StrandFont.headline)
-                    .foregroundStyle(NoopVisualStyle.mint)
-                    .accessibilityHidden(true)
-                Text(pulseInsight)
-                    .font(StrandFont.subhead)
-                    .foregroundStyle(StrandPalette.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
+            if showsPulseHeroInsight {
+                HStack(alignment: .top, spacing: NoopMetrics.space3) {
+                    Image(systemName: "sparkle")
+                        .font(StrandFont.headline)
+                        .foregroundStyle(NoopVisualStyle.mint)
+                        .accessibilityHidden(true)
+                    Text(pulseInsight)
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(NoopMetrics.cardPadding)
+                .background(StrandPalette.surfaceRaised,
+                            in: RoundedRectangle(cornerRadius: NoopVisualStyle.compactRadius))
             }
-            .padding(NoopMetrics.cardPadding)
-            .background(StrandPalette.surfaceRaised,
-                        in: RoundedRectangle(cornerRadius: NoopVisualStyle.compactRadius))
 
             if let sourceLabel = heroSourceLabel {
                 SourceBadge("\(sourceLabel)", tint: StrandPalette.textSecondary)
@@ -1282,10 +1306,15 @@ struct LiquidTodayView: View {
                      value: TodayView.skinTempCardValue(reading: skin, fahrenheit: temperatureUnit == .fahrenheit),
                      tint: StrandPalette.metricAmber, frac: nil)
         case .calories:
-            // #616: show the resolved imported-first value and route to the matching detail source, like
-            // the Steps card — was a "–" placeholder wired to the imported-only detail.
+            // iOS reads the selected day from the derived Health + Pulse series, which falls back per day
+            // to native AppleDaily values. macOS retains its existing calorie estimate path.
+            #if os(iOS)
+            let caloriesSubtitle = String(localized: "Active energy")
+            #else
+            let caloriesSubtitle = importedActiveKcalDay == nil ? String(localized: "Estimate") : card.subtitle
+            #endif
             cardLink(.metricSourced(key: caloriesDetailKey, source: caloriesDetailSource), title: card.title,
-                     sub: importedActiveKcalDay == nil ? String(localized: "Estimate") : card.subtitle,
+                     sub: caloriesSubtitle,
                      value: intText(caloriesCount), tint: StrandPalette.metricAmber, frac: fracOver(caloriesCount, 800))
         case .sleep:
             cardLink(.sleep, title: card.title, sub: card.subtitle,
@@ -1640,10 +1669,14 @@ struct LiquidTodayView: View {
             let (val, cap) = weightTile(weightKg)
             ktile(String(localized: "Weight"), icon: keyMetricIcon(metric), val, "", StrandPalette.metricAmber, nil, key: "weight", caption: cap)
         case .calories:
-            // #616: imported-first value (imported ?: activeKcalEst) + route the tap to the matching
-            // detail source, so the number, its sparkline and the chart it opens all agree.
+            #if os(iOS)
+            let activeEnergySparkKey = "active_kcal"
+            #else
+            let activeEnergySparkKey = "energy_kcal"
+            #endif
+            // The spark key and tapped-through detail now use the same Active Energy quantity.
             ktile(String(localized: "Calories"), icon: keyMetricIcon(metric), intText(caloriesCount), "kcal", StrandPalette.metricAmber,
-                  fracOver(caloriesCount, 800), key: "energy_kcal", detailMetric: caloriesDetailMetric)
+                  fracOver(caloriesCount, 800), key: activeEnergySparkKey, detailMetric: caloriesDetailMetric)
         case .skinTemp:
             // Added 2026-08-24 (queue 11c follow-up): first Key Metrics appearance for Skin Temp — was
             // already a "Your Cards" tile (`DashboardCard.skinTemp`), never a Key Metrics one. Same
@@ -1752,6 +1785,7 @@ struct LiquidTodayView: View {
         PulseDayActivitiesView(selectedDayKey: selectedDayKey,
                                sleepSession: activityDayKey == selectedDayKey ? activitySleepSession : nil,
                                totalSleepMinutes: activityDayKey == selectedDayKey ? activitySleepMinutes : nil,
+                               napSessions: activityDayKey == selectedDayKey ? activityNapSessions : [],
                                workouts: activityDayKey == selectedDayKey ? workouts : [],
                                isLoading: activityDayKey != selectedDayKey)
             .id("pulse.activities")
@@ -1968,6 +2002,9 @@ struct LiquidTodayView: View {
         async let spo2CandA = repo.exploreSeries(key: "spo2_candidate", source: "my-whoop")
         async let weightA = repo.series(key: "weight", source: "apple-health", days: 91)
         async let appleA = repo.appleDailyRows()
+        #if os(iOS)
+        async let activeEnergyA = repo.series(key: "active_kcal", source: Repository.pulseEnergySource)
+        #endif
         async let hrA = repo.hrBuckets(from: from, to: to, bucketSeconds: 300)
         async let wkA = repo.workoutRows()
         // Ask the same cross-source resolver the Classic Today view uses which source actually won each
@@ -2014,13 +2051,22 @@ struct LiquidTodayView: View {
         // estimate) over the window, so a Health-Connect / Apple-only calorie user gets a trend too —
         // matching the imported-first VALUE. Union of imported days + strap-row days. Mirrors Android's
         // caloriesSpark (windowed caloriesByDay).
-        let appleRowsForSpark = await appleA
-        guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
         // Queue 11a: SpO₂ candidate fallback — day-keyed for the tile's value lookup, windowed for its
         // detailed-mode sparkline below (same shape as `restByDay`/`kSparks["spo2"]` above).
         let spo2CandSeries = await spo2CandA
         guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
         spo2CandidateByDay = Dictionary(spo2CandSeries.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
+        #if os(iOS)
+        let activeEnergySeries = await activeEnergyA
+        guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
+        activeEnergyByDay = Dictionary(activeEnergySeries.map { ($0.day, $0.value) },
+                                       uniquingKeysWith: { _, last in last })
+        let energyKcalSpark = activeEnergySeries
+            .filter { $0.day >= sparkCutoff && $0.day <= selectedDayKey }
+            .map { ($0.day, $0.value) }
+        #else
+        let appleRowsForSpark = await appleA
+        guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
         var winImportedKcal: [String: Double] = [:]
         for r in appleRowsForSpark where r.day >= sparkCutoff && r.day <= selectedDayKey {
             if let k = r.activeKcal { winImportedKcal[r.day] = max(winImportedKcal[r.day] ?? 0, k) }
@@ -2029,8 +2075,14 @@ struct LiquidTodayView: View {
         for r in sparkRows { if let k = r.activeKcalEst { winOnDeviceKcal[r.day] = k } }
         let energyKcalSpark: [(String, Double)] = Set(winImportedKcal.keys).union(winOnDeviceKcal.keys).sorted()
             .compactMap { day in (winImportedKcal[day] ?? winOnDeviceKcal[day]).map { (day, $0) } }
+        #endif
         let weightSparkSeries = await weightA
         guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
+        #if os(iOS)
+        let activeEnergySparkKey = "active_kcal"
+        #else
+        let activeEnergySparkKey = "energy_kcal"
+        #endif
         kSparks = [
             "recovery": sparkRows.compactMap { r in r.recovery.map { (r.day, $0) } },
             "strain": sparkRows.compactMap { r in r.strain.map { (r.day, $0) } },
@@ -2043,10 +2095,8 @@ struct LiquidTodayView: View {
             "skin_temp": sparkRows.compactMap { r in r.skinTempDevC.map { (r.day, $0) } },
             "resp_rate": sparkRows.compactMap { r in r.respRateBpm.map { (r.day, $0) } },
             "steps": sparkRows.compactMap { r in r.steps.map { (r.day, Double($0)) } },
-            // #616: the Calories tile drew no trend line — this dict had no matching entry, so windowedSpark
-            // returned []. Bank the imported-first calorie series (built above) so the sparkline matches the
-            // tile's imported-first number and a Health-Connect / Apple-only user gets a trend.
-            "energy_kcal": energyKcalSpark,
+            // The calorie spark uses the same daily Active Energy values as its tile and detail.
+            activeEnergySparkKey: energyKcalSpark,
             "steps_est": stepsSeries.filter { $0.day >= sparkCutoff && $0.day <= selectedDayKey }
                 .map { ($0.day, $0.value) },
             "sleep_performance": restSeries.filter { $0.day >= sparkCutoff && $0.day <= selectedDayKey }
@@ -2098,22 +2148,25 @@ struct LiquidTodayView: View {
         guard isScreenActive, isHomeVisible, !Task.isCancelled else { return }
         let selectedWorkouts = workoutRows.filter { $0.startTs >= from && $0.startTs < toExclusive }
 
-        // The daily list reuses the already-merged sleep cache. Decode only this day's session once
-        // during the load; never scan or decode the history from a scrolling view's body.
+        // Sleep & activity: same main-night / nap split as the Sleep tab. Never take
+        // `repo.sleeps.last` for the day — after #715 naps stay in that cache and an afternoon nap
+        // sorts last, which used to label a nap as Sleep and disagree with the Sleep tab.
         if !Task.isCancelled, selectedDayOffset == loadDayOffset,
            selectedDayKey == loadDayKey, sourceDayKey == loadDayKey {
             workouts = selectedWorkouts
-            let session = repo.sleeps.last {
+            let daySessions = repo.sleeps.filter {
                 cal.isDate(Date(timeIntervalSince1970: Double($0.endTs)), inSameDayAs: dayStart)
             }
-            activitySleepSession = session
-            if let session {
-                activitySleepMinutes = SleepView.decodeStages(session.stagesJSON)?.asleep
-                    ?? SleepView.decodeSegments(session.stagesJSON, sessionStart: session.effectiveStartTs)?.stages.asleep
-                    ?? day?.totalSleepMin
-            } else {
-                activitySleepMinutes = day?.totalSleepMin
-            }
+            let habitual = await repo.habitualMidsleepSec()
+            guard !Task.isCancelled, selectedDayOffset == loadDayOffset,
+                  selectedDayKey == loadDayKey, sourceDayKey == loadDayKey else { return }
+            let resolved = SleepView.resolveDaySleepActivities(
+                daySessions,
+                habitualMidsleepSec: habitual,
+                fallbackMainAsleepMinutes: day?.totalSleepMin)
+            activitySleepSession = resolved.mainSession
+            activitySleepMinutes = resolved.mainAsleepMinutes
+            activityNapSessions = resolved.napSessions
             activityDayKey = sourceDayKey
         }
 
@@ -2293,7 +2346,11 @@ struct LiquidTodayView: View {
     // surfaces already showed — else NOOP's on-device HR estimate `activeKcalEst`) — one number across the
     // tile, card and the detail it taps to. Mirrors the steps precedence above.
     private var caloriesCount: Double? {
+        #if os(iOS)
+        return activeEnergyByDay[selectedDayKey]
+        #else
         importedActiveKcalDay ?? displayDay?.activeKcalEst
+        #endif
     }
 
     private var caloriesDetailMetric: MetricDescriptor? {
@@ -2501,9 +2558,9 @@ private struct PullOffsetKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-// MARK: - NOOP wordmark (centred, with a tap easter egg)
+// MARK: - Pulse wordmark (centred, with a tap easter egg)
 
-/// The subtle NOOP wordmark. Built as a row of letters (not `Text(...).tracking()`, which adds a
+/// The subtle Pulse wordmark. Built as a row of letters (not `Text(...).tracking()`, which adds a
 /// trailing gap after the last glyph and pushes the word off-centre), so it sits DEAD centre. Tap it
 /// for a little easter egg: it plays one of several random one-shot animations — wiggle, shake, flip,
 /// spin, bounce, or a jelly squash — with a light haptic.
@@ -2517,7 +2574,7 @@ private struct LiquidWordmark: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ForEach(Array("NOOP".enumerated()), id: \.offset) { _, ch in
+            ForEach(Array(ProjectInfo.appName.enumerated()), id: \.offset) { _, ch in
                 Text(String(ch))
                     .font(StrandFont.rounded(16, weight: .bold))
                     .foregroundStyle(StrandPalette.textTertiary)

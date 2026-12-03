@@ -3,9 +3,83 @@
   "identifier": "dev.pulse.companion.altstore",
   "sourceURL": "https://raw.githubusercontent.com/jmlcoliveira/noop/main/altstore-source.json",
   "subtitle": "An offline-first companion for your WHOOP strap.",
-  "description": "Pulse is an independent iPhone companion for a WHOOP strap you own. Strap metrics are computed and stored on-device, without a Pulse account or Pulse-operated cloud service. Optional integrations may contact services you configure. Pulse is not affiliated with WHOOP.",
+  "description": "Pulse is an independent iPhone companion for a WHOOP strap you own. Strap metrics are computed and stored on-device. An optional Pulse account enables cloud backup and recovery; recording and scoring work without an account. Choose account protection without a separate key, or recovery-key encryption. Optional integrations may contact services you configure. Pulse is not affiliated with WHOOP. Source: https://github.com/jmlcoliveira/noop",
   "iconURL": "https://raw.githubusercontent.com/jmlcoliveira/noop/main/StrandiOS/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png",
   "website": "https://github.com/jmlcoliveira/noop",
   "tintColor": "#D8AF50",
-  "apps": []
+  "apps": [
+    {
+      "name": "Pulse",
+      "bundleIdentifier": "dev.pulse.companion.noop",
+      "developerName": "Pulse",
+      "subtitle": "An offline-first companion for your WHOOP strap.",
+      "localizedDescription": "Pulse is an independent iPhone companion for a WHOOP strap you own. Strap metrics are computed and stored on-device. An optional Pulse account enables cloud backup and recovery; recording and scoring work without an account. Choose account protection without a separate key, or recovery-key encryption. Optional integrations may contact services you configure. Pulse is not affiliated with WHOOP. Source: https://github.com/jmlcoliveira/noop",
+      "iconURL": "https://raw.githubusercontent.com/jmlcoliveira/noop/main/StrandiOS/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png",
+      "tintColor": "#D8AF50",
+      "category": "lifestyle",
+      "screenshots": [],
+      "versions": [
+        {
+          "version": "12.2.2",
+          "buildVersion": "443",
+          "date": "2026-11-19",
+          "localizedDescription": "Heart-rate Live Activities now run only during workouts started in Pulse and end when the workout finishes or is discarded. Adding password sign-in after Google confirmation preserves verified email status without an extra verification email. Updated settings and account setup messages.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.2/Pulse-ios-unsigned-v12.2.2.ipa",
+          "size": 22244787,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "12.2.1",
+          "buildVersion": "442",
+          "date": "2026-11-19",
+          "localizedDescription": "Fixes Google sign-in after reinstalling. New cloud backups preserve the exact birth date, portable app settings and selected background photo. Choose account protection without a separate recovery code (the backup service can read these backups), or retain recovery-code encryption. Existing encrypted backups still require their original code. Full stored history remains losslessly compressed.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.1/Pulse-ios-unsigned-v12.2.1.ipa",
+          "size": 22233779,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "12.2.0",
+          "buildVersion": "441",
+          "date": "2026-11-19",
+          "localizedDescription": "Optional Google or email/password accounts and encrypted automatic backup for one active iPhone. Lossless compression preserves full recorded history; automatic preparation waits for charging. Recovery-key restore includes validation, rollback and Apple Health replay protection. Recording and scoring remain local. Hosted backup currently requires an invited account.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.0/Pulse-ios-unsigned-v12.2.0.ipa",
+          "size": 22180886,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "12.1.0",
+          "buildVersion": "439",
+          "date": "2026-11-19",
+          "localizedDescription": "Pulse branding, heart-rate stability and performance improvements, safer Apple Health workout and calorie sync, and AltStore background-task compatibility. Keep any existing Xcode-installed copy until its history has been migrated and verified.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.1.0/Pulse-ios-unsigned-v12.1.0.ipa",
+          "size": 21736913,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.healthkit",
+          "com.apple.developer.healthkit.access",
+          "com.apple.developer.healthkit.background-delivery",
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSBluetoothAlwaysUsageDescription": "Pulse reads your strap over Bluetooth and stores readings on this iPhone. If you enable encrypted cloud backup, those readings are included in your private backup.",
+          "NSHealthShareUsageDescription": "Pulse reads Apple Health to compute metrics on this iPhone. If you enable encrypted cloud backup, imported records are included in your private backup.",
+          "NSHealthUpdateUsageDescription": "Pulse writes the metrics it computes from your strap back into Apple Health, on-device and only when you allow it.",
+          "NSLocationWhenInUseUsageDescription": "Pulse records your route during an outdoor workout to show distance, pace, and a map, and keeps recording while the screen is off. Routes are included in encrypted cloud backups only when you enable them.",
+          "NSMicrophoneUsageDescription": "Pulse uses the microphone to let you ask the coach a question by voice. The audio is transcribed on-device and never leaves your iPhone.",
+          "NSMotionUsageDescription": "Pulse reads your iPhone's step count for walking and running workouts to show steps in the activity summary. Recorded steps are included in encrypted cloud backups only when you enable them.",
+          "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
+        }
+      },
+      "version": "12.2.2",
+      "buildVersion": "443",
+      "versionDate": "2026-11-19",
+      "versionDescription": "Heart-rate Live Activities now run only during workouts started in Pulse and end when the workout finishes or is discarded. Adding password sign-in after Google confirmation preserves verified email status without an extra verification email. Updated settings and account setup messages.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.2/Pulse-ios-unsigned-v12.2.2.ipa",
+      "size": 22244787,
+      "minOSVersion": "17.0"
+    }
+  ]
 }
