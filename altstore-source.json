@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.2.3",
+          "buildVersion": "444",
+          "date": "2026-12-03",
+          "localizedDescription": "Pulse 12.2.3 — Home sleep polish and denser Today.\n\n- Home picks the same main night as Sleep (naps no longer replace overnight sleep)\n- Rest ring label, Main sleep / Nap rows, stronger nap tint\n- Sleep marks: full “Going to sleep” (stacked buttons)\n- Home density: no duplicate synthesis tip; Start session demoted below Key Metrics\n- Cloud backup, energy, and AltStore signing docs from the pending fork work\n\nUnsigned iPhone build for AltStore / compatible sideloaders. Simulator-reviewed on iPhone 18 Pro (Rest 97, Main sleep + Nap, sleep-mark labels).",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.3/Pulse-ios-unsigned-v12.2.3.ipa",
+          "size": 22262510,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.2.2",
           "buildVersion": "443",
           "date": "2026-11-19",
@@ -73,12 +82,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.2.2",
-      "buildVersion": "443",
-      "versionDate": "2026-11-19",
-      "versionDescription": "Heart-rate Live Activities now run only during workouts started in Pulse and end when the workout finishes or is discarded. Adding password sign-in after Google confirmation preserves verified email status without an extra verification email. Updated settings and account setup messages.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.2/Pulse-ios-unsigned-v12.2.2.ipa",
-      "size": 22244787,
+      "version": "12.2.3",
+      "buildVersion": "444",
+      "versionDate": "2026-12-03",
+      "versionDescription": "Pulse 12.2.3 — Home sleep polish and denser Today.\n\n- Home picks the same main night as Sleep (naps no longer replace overnight sleep)\n- Rest ring label, Main sleep / Nap rows, stronger nap tint\n- Sleep marks: full “Going to sleep” (stacked buttons)\n- Home density: no duplicate synthesis tip; Start session demoted below Key Metrics\n- Cloud backup, energy, and AltStore signing docs from the pending fork work\n\nUnsigned iPhone build for AltStore / compatible sideloaders. Simulator-reviewed on iPhone 18 Pro (Rest 97, Main sleep + Nap, sleep-mark labels).",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.3/Pulse-ios-unsigned-v12.2.3.ipa",
+      "size": 22262510,
       "minOSVersion": "17.0"
     }
   ]
