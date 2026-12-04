@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.2.4",
+          "buildVersion": "445",
+          "date": "2026-12-04",
+          "localizedDescription": "Pulse 12.2.4 — Coach OpenAI fix and refreshed models.\n\n- Fix Coach replies on GPT-5+ / GPT-6: streaming now sends max_completion_tokens\n- OpenAI picker refreshed around recent cheap models (default gpt-6-luna)\n- Show USD list prices (input / output per 1M tokens) next to each model\n- Anthropic curated list updated to Claude 5.5 tier\n\nUnsigned iPhone build for AltStore / compatible sideloaders.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.4/Pulse-ios-unsigned-v12.2.4.ipa",
+          "size": 22267880,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.2.3",
           "buildVersion": "444",
           "date": "2026-12-03",
@@ -82,12 +91,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.2.3",
-      "buildVersion": "444",
-      "versionDate": "2026-12-03",
-      "versionDescription": "Pulse 12.2.3 — Home sleep polish and denser Today.\n\n- Home picks the same main night as Sleep (naps no longer replace overnight sleep)\n- Rest ring label, Main sleep / Nap rows, stronger nap tint\n- Sleep marks: full “Going to sleep” (stacked buttons)\n- Home density: no duplicate synthesis tip; Start session demoted below Key Metrics\n- Cloud backup, energy, and AltStore signing docs from the pending fork work\n\nUnsigned iPhone build for AltStore / compatible sideloaders. Simulator-reviewed on iPhone 18 Pro (Rest 97, Main sleep + Nap, sleep-mark labels).",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.3/Pulse-ios-unsigned-v12.2.3.ipa",
-      "size": 22262510,
+      "version": "12.2.4",
+      "buildVersion": "445",
+      "versionDate": "2026-12-04",
+      "versionDescription": "Pulse 12.2.4 — Coach OpenAI fix and refreshed models.\n\n- Fix Coach replies on GPT-5+ / GPT-6: streaming now sends max_completion_tokens\n- OpenAI picker refreshed around recent cheap models (default gpt-6-luna)\n- Show USD list prices (input / output per 1M tokens) next to each model\n- Anthropic curated list updated to Claude 5.5 tier\n\nUnsigned iPhone build for AltStore / compatible sideloaders.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.4/Pulse-ios-unsigned-v12.2.4.ipa",
+      "size": 22267880,
       "minOSVersion": "17.0"
     }
   ]
