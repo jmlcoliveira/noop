@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.noop.ai.AiModelPricing
 import com.noop.ai.AiProvider
 import com.noop.ai.ChatMsg
 import com.noop.ai.CustomAiAuthHeader
@@ -696,6 +697,8 @@ internal fun ModelDropdown(
     var showCustom by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
     val triggerInteraction = remember { MutableInteractionSource() }
+    val selectedLabel = AiModelPricing.displayLabel(selected)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Box {
         Row(
             modifier = Modifier
@@ -709,7 +712,7 @@ internal fun ModelDropdown(
                 .semantics { contentDescription = uiString(R.string.l10n_coach_screen_model_selected_tap_to_change_043056c1, selected) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(selected, style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+            Text(selectedLabel, style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Palette.textSecondary)
         }
         DropdownMenu(
@@ -718,10 +721,11 @@ internal fun ModelDropdown(
             modifier = Modifier.background(Palette.surfaceOverlay),
         ) {
             models.forEach { m ->
+                val label = AiModelPricing.displayLabel(m)
                 DropdownMenuItem(
                     text = {
                         Text(
-                            m,
+                            label,
                             style = NoopType.body,
                             color = if (m == selected) Palette.accent else Palette.textPrimary,
                         )
@@ -741,6 +745,12 @@ internal fun ModelDropdown(
                 },
             )
         }
+    }
+    Text(
+        AiModelPricing.FOOTNOTE,
+        style = NoopType.caption,
+        color = Palette.textTertiary,
+    )
     }
 
     if (showCustom) {

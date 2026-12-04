@@ -687,6 +687,9 @@ class AiCoach(
             messages.put(JSONObject().put("role", m.role).put("content", m.text))
         }
 
+        // Prefer modern params for GPT-5+ / o-series (they reject temperature + max_tokens). For
+        // everything else, try the classic shape first and retry on a 400 that names those params.
+        val preferModern = Companion.requiresOpenAiModernParams(model)
         val (code, text) = executeOpenAiCompatible(
             provider = provider,
             url = url,
@@ -694,11 +697,11 @@ class AiCoach(
             messages = messages,
             key = key,
             customAuthHeader = customAuthHeader,
-            modernParams = false,
+            modernParams = preferModern,
         )
         val responseText = if (code in 200..299) {
             text
-        } else if (code == 400 && shouldRetryOpenAiModernParams(text)) {
+        } else if (code == 400 && !preferModern && shouldRetryOpenAiModernParams(text)) {
             val (retryCode, retryText) = executeOpenAiCompatible(
                 provider = provider,
                 url = url,
@@ -787,6 +790,7 @@ class AiCoach(
             detail.contains("temperature") ||
             detail.contains("unsupported")
     }
+
 
     /** Base for the Custom provider, the user's URL with any trailing slashes trimmed. */
     private fun customBase(url: String): String = normalizeCustomBaseUrl(url)
@@ -937,8 +941,9 @@ class AiCoach(
     // K1: Streaming provider calls (SSE via OkHttp BufferedSource)
     // ---------------------------------------------------------------------------------------
 
-    /** Stream an OpenAI-compatible chat (OpenAI + Custom). Same body as [callOpenAiCompatible]'s
-     *  standard-params path, with `stream: true`. SSE parsed via [SseDeltas.openAiDelta]. */
+    /** Stream an OpenAI-compatible chat (OpenAI + Custom). Same body selection as
+     *  [callOpenAiCompatible] (modern params for GPT-5+ / o-series; classic otherwise with a
+     *  400 → modern retry), with `stream: true`. SSE parsed via [SseDeltas.openAiDelta]. */
     private fun callOpenAiCompatibleStream(
         provider: AiProvider,
         url: String,
@@ -953,16 +958,45 @@ class AiCoach(
         messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         for (m in history) messages.put(JSONObject().put("role", m.role).put("content", m.text))
 
+        val preferModern = Companion.requiresOpenAiModernParams(model)
+        try {
+            executeOpenAiCompatibleStream(
+                provider, url, model, messages, key, customAuthHeader, preferModern, onDelta,
+            )
+        } catch (e: Exception) {
+            if (!preferModern && shouldRetryOpenAiModernParams(e.message.orEmpty())) {
+                executeOpenAiCompatibleStream(
+                    provider, url, model, messages, key, customAuthHeader, modernParams = true, onDelta,
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun executeOpenAiCompatibleStream(
+        provider: AiProvider,
+        url: String,
+        model: String,
+        messages: JSONArray,
+        key: String?,
+        customAuthHeader: CustomAiAuthHeader,
+        modernParams: Boolean,
+        onDelta: (String) -> Unit,
+    ) {
         val body = JSONObject()
             .put("model", model)
             .put("messages", messages)
-            .put("temperature", 0.6)
-            .put("max_tokens", 4096)
             .put("stream", true)
-            .toString()
+        if (modernParams) {
+            body.put("max_completion_tokens", 4096)
+        } else {
+            body.put("temperature", 0.6)
+            body.put("max_tokens", 4096)
+        }
 
         val builder = Request.Builder().url(url).addHeader("Content-Type", "application/json")
-            .post(body.toRequestBody(JSON))
+            .post(body.toString().toRequestBody(JSON))
         when (provider) {
             AiProvider.CUSTOM -> applyCustomAuthHeader(builder, key, customAuthHeader)
             else -> if (!key.isNullOrBlank()) builder.addHeader("Authorization", "Bearer $key")
@@ -1204,6 +1238,22 @@ class AiCoach(
          * switches in `AIProvider.swift` read.
          */
         internal fun isKeyRejection(code: Int): Boolean = code == 401 || code == 403
+
+        /**
+         * True for OpenAI chat models that reject `temperature` / `max_tokens` and require
+         * `max_completion_tokens` instead (GPT-5+ family and the o-series). Twin of Swift
+         * `openAIRequiresModernParams`. Used to pick the right request shape up front so streaming
+         * does not burn a failed round-trip; the 400-retry path still covers unknown ids.
+         */
+        internal fun requiresOpenAiModernParams(model: String): Boolean {
+            val m = model.lowercase()
+            if (m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4") || m.startsWith("o5")) {
+                return true
+            }
+            // gpt-5, gpt-5-mini, gpt-5.1, gpt-5.2-pro, …
+            if (m.startsWith("gpt-5") || m.startsWith("gpt-6")) return true
+            return false
+        }
 
         /**
          * Normalise a user-entered Custom base URL: trim, drop a trailing slash, and tolerate a pasted

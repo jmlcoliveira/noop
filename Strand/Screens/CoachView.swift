@@ -370,7 +370,7 @@ struct CoachView: View {
 
             Picker("Model", selection: modelPickerSelection) {
                 ForEach(coach.availableModels, id: \.self) { m in
-                    Text(m).tag(m)
+                    Text(AIModelPricing.displayLabel(for: m)).tag(m)
                 }
                 Divider()
                 Text("Custom…").tag(customModelTag)
@@ -379,6 +379,11 @@ struct CoachView: View {
             .pickerStyle(.menu)
             .fixedSize()
             .accessibilityLabel("Model")
+
+            Text(AIModelPricing.footnote)
+                .font(StrandFont.caption)
+                .foregroundStyle(StrandPalette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if customModel {
                 HStack(spacing: NoopMetrics.space2) {

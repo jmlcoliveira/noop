@@ -94,12 +94,17 @@ struct CoachSettingsView: View {
                 }
                 Picker("Model", selection: $coach.model) {
                     ForEach(coach.availableModels, id: \.self) { m in
-                        Text(m).tag(m)
+                        Text(AIModelPricing.displayLabel(for: m)).tag(m)
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .accessibilityLabel("Model")
+
+                Text(AIModelPricing.footnote)
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
