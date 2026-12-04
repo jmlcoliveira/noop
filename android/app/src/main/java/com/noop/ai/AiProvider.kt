@@ -24,42 +24,40 @@ enum class AiProvider(
 ) {
     OPENAI(
         displayName = "OpenAI",
-        defaultModel = "gpt-5-mini",
+        defaultModel = "gpt-6-luna",
         // Pinned ids, not aliases: OpenAI has no stable per-tier "-latest" alias the way Gemini does
         // (#400), so this list is bumped by hand. The live /models refresh stays the authority for
         // anything released after this.
         //
-        // The reasoning tiers (o3, o4-mini) and the GPT-5 family reject `temperature` and
-        // `max_tokens`. Nothing special is needed for them here: [AiCoach] sends the classic
-        // parameters and, on a 400 naming one of them, retries with `max_completion_tokens` and no
-        // temperature. One extra round trip on the first message, not a per-model table to maintain.
-        // Twin of the Swift `AIProvider.modelOptions`.
+        // Curated for "recent + cheap first". OpenAI's own guidance (Dec 2026): start cost-sensitive
+        // work on GPT-6 Luna; GPT-5 nano remains the absolute cheapest still-listed id.
+        // [AiCoach.requiresOpenAiModernParams] picks `max_completion_tokens` up front for GPT-5+ /
+        // GPT-6 / o-series. Prices live in [AiModelPricing]. Twin of Swift `AIProvider.modelOptions`.
         models = listOf(
-            "gpt-5",
-            "gpt-5-mini",
-            "gpt-5-nano",
-            "gpt-4.1",
-            "gpt-4.1-mini",
-            "gpt-4.1-nano",
-            "gpt-4o",
-            "gpt-4o-mini",
-            "o3",
-            "o4-mini",
+            "gpt-5-nano",       // cheapest listed ($0.05 / $0.40)
+            "gpt-6-luna",       // newest efficient default ($0.10 / $0.50)
+            "gpt-4o-mini",      // still cheap classic ($0.15 / $0.60)
+            "gpt-5.6-luna",     // recent cheap tier ($0.20 / $1.20)
+            "gpt-5.4-nano",     // recent nano ($0.20 / $1.25)
+            "gpt-5-mini",       // ($0.25 / $2.00)
+            "gpt-5.4-mini",     // ($0.75 / $4.50)
+            "gpt-6.1-terra",    // recent mid ($1 / $5)
+            "gpt-6.2-sol",      // recent everyday ($2 / $10)
+            "gpt-6.2-astra",    // recent flagship ($8 / $40)
         ),
         endpoint = "https://api.openai.com/v1/chat/completions",
         modelsEndpoint = "https://api.openai.com/v1/models",
     ),
     ANTHROPIC(
         displayName = "Anthropic",
-        defaultModel = "claude-sonnet-4-6",
+        defaultModel = "claude-sonnet-5-5",
         models = listOf(
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
             "claude-opus-4-8",
             "claude-sonnet-4-6",
             "claude-haiku-4-5-20251001",
-            "claude-3-7-sonnet-latest",
-            "claude-3-5-sonnet-latest",
-            "claude-3-5-haiku-latest",
-            "claude-3-opus-latest",
         ),
         endpoint = "https://api.anthropic.com/v1/messages",
         modelsEndpoint = "https://api.anthropic.com/v1/models",

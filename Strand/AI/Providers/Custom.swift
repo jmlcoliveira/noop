@@ -18,14 +18,13 @@ struct CustomClient: AIProviderClient {
         var wire: [[String: Any]] = [["role": "system", "content": systemPrompt]]
         for m in messages { wire.append(["role": m.role.rawValue, "content": m.content]) }
 
-        // Standard params first. Some OpenAI-compatible servers (reasoning models behind a gateway)
-        // reject `temperature`/`max_tokens` and want `max_completion_tokens`; retry on that 400.
+        // Prefer modern params for GPT-5+ / o-series behind a gateway; classic otherwise with a
+        // 400 → modern retry for unknown reasoning ids.
+        let preferModern = openAIRequiresModernParams(model)
         do {
-            return try await chat(key: key, model: model, wire: wire, modernParams: false, session: session)
-        } catch let AICoachError.server(code, detail) where code == 400 {
-            let d = detail.lowercased()
-            if d.contains("max_completion_tokens") || d.contains("max_tokens")
-                || d.contains("temperature") || d.contains("unsupported") {
+            return try await chat(key: key, model: model, wire: wire, modernParams: preferModern, session: session)
+        } catch let AICoachError.server(code, detail) where code == 400 && !preferModern {
+            if openAIShouldRetryModernParams(detail) {
                 return try await chat(key: key, model: model, wire: wire, modernParams: true, session: session)
             }
             throw AICoachError.server(code, detail)
@@ -33,8 +32,7 @@ struct CustomClient: AIProviderClient {
     }
 
     /// K1: Stream via `stream: true` (most local OpenAI-compatible servers support it). Same body
-    /// as `send`'s standard-params path, with `stream: true`. SSE parsing via `SseDeltas.openAiDelta`.
-    /// The modern-params retry on 400 is NOT streamed (rare path; falls back to `send`'s retry).
+    /// selection as `send`, with `stream: true`. SSE parsing via `SseDeltas.openAiDelta`.
     func stream(
         key: String,
         model: String,
@@ -47,24 +45,17 @@ struct CustomClient: AIProviderClient {
         var wire: [[String: Any]] = [["role": "system", "content": systemPrompt]]
         for m in messages { wire.append(["role": m.role.rawValue, "content": m.content]) }
 
-        let body: [String: Any] = [
-            "model": model,
-            "messages": wire,
-            "temperature": 0.6,
-            "max_tokens": 4096,
-            "stream": true
-        ]
-
-        var req = URLRequest(url: AIProvider.custom.endpoint)
-        req.httpMethod = "POST"
-        AIProvider.applyCustomAuthHeader(key, to: &req)
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        try await performStreamingRequest(req, session: session) { payload in
-            if let delta = SseDeltas.openAiDelta(payload) {
-                onDelta(delta)
+        let preferModern = openAIRequiresModernParams(model)
+        do {
+            try await streamChat(key: key, model: model, wire: wire, modernParams: preferModern,
+                                 session: session, onDelta: onDelta)
+        } catch let AICoachError.server(code, detail) where code == 400 && !preferModern {
+            if openAIShouldRetryModernParams(detail) {
+                try await streamChat(key: key, model: model, wire: wire, modernParams: true,
+                                     session: session, onDelta: onDelta)
+                return
             }
+            throw AICoachError.server(code, detail)
         }
     }
 
@@ -138,16 +129,7 @@ struct CustomClient: AIProviderClient {
         modernParams: Bool,
         session: URLSession
     ) async throws -> String {
-        var body: [String: Any] = ["model": model, "messages": wire]
-        // #1074: 900 truncated detailed coaching replies mid-sentence on cloud providers; 4096 lets a
-        // full multi-section reply complete (a cap, not a target). Matches the Gemini leg + Android.
-        if modernParams {
-            body["max_completion_tokens"] = 4096
-        } else {
-            body["temperature"] = 0.6
-            body["max_tokens"] = 4096
-        }
-
+        let body = chatBody(model: model, wire: wire, modernParams: modernParams, stream: false)
         var req = URLRequest(url: AIProvider.custom.endpoint)
         req.httpMethod = "POST"
         AIProvider.applyCustomAuthHeader(key, to: &req)
@@ -156,5 +138,46 @@ struct CustomClient: AIProviderClient {
 
         let json = try await performRequest(req, session: session)
         return try parseChatContent(json)
+    }
+
+    private func streamChat(
+        key: String,
+        model: String,
+        wire: [[String: Any]],
+        modernParams: Bool,
+        session: URLSession,
+        onDelta: (String) -> Void
+    ) async throws {
+        let body = chatBody(model: model, wire: wire, modernParams: modernParams, stream: true)
+        var req = URLRequest(url: AIProvider.custom.endpoint)
+        req.httpMethod = "POST"
+        AIProvider.applyCustomAuthHeader(key, to: &req)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        try await performStreamingRequest(req, session: session) { payload in
+            if let delta = SseDeltas.openAiDelta(payload) {
+                onDelta(delta)
+            }
+        }
+    }
+
+    private func chatBody(
+        model: String,
+        wire: [[String: Any]],
+        modernParams: Bool,
+        stream: Bool
+    ) -> [String: Any] {
+        var body: [String: Any] = ["model": model, "messages": wire]
+        if stream { body["stream"] = true }
+        // #1074: 900 truncated detailed coaching replies mid-sentence on cloud providers; 4096 lets a
+        // full multi-section reply complete (a cap, not a target). Matches the Gemini leg + Android.
+        if modernParams {
+            body["max_completion_tokens"] = 4096
+        } else {
+            body["temperature"] = 0.6
+            body["max_tokens"] = 4096
+        }
+        return body
     }
 }

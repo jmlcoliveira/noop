@@ -22,8 +22,8 @@ enum AIProvider: String, CaseIterable, Identifiable {
 
     var defaultModel: String {
         switch self {
-        case .openAI:    return "gpt-5-mini"
-        case .anthropic: return "claude-sonnet-4-6"
+        case .openAI:    return "gpt-6-luna"
+        case .anthropic: return "claude-sonnet-5-5"
         case .gemini:    return "gemini-flash-latest"   // stable alias → current Flash, no version churn (#400)
         case .custom:    return ""   // the user picks the model their server serves
         }
@@ -38,32 +38,31 @@ enum AIProvider: String, CaseIterable, Identifiable {
             // does (#400), so this list is bumped by hand. `refreshModels()` merges the live /models
             // catalogue, which stays the authority for anything released after this.
             //
-            // The reasoning tiers (o3, o4-mini) and the GPT-5 family reject `temperature` and
-            // `max_tokens`. Nothing special is needed for them here: the request path sends the
-            // classic parameters, and on a 400 naming one of them retries with
-            // `max_completion_tokens` and no temperature (see AiCoach's modernParams leg). The cost
-            // is one extra round trip on the first message, not a per-model table to maintain.
+            // Curated for "recent + cheap first". OpenAI's own guidance (Dec 2026): start
+            // cost-sensitive work on GPT-6 Luna; GPT-5 nano remains the absolute cheapest still-
+            // listed id. `refreshModels()` merges the live /models catalogue for anything else.
+            // GPT-5+ / GPT-6 / o-series reject `temperature` + `max_tokens` — see
+            // `openAIRequiresModernParams`. Prices live in `AIModelPricing`.
             return [
-                "gpt-5",
-                "gpt-5-mini",
-                "gpt-5-nano",
-                "gpt-4.1",
-                "gpt-4.1-mini",
-                "gpt-4.1-nano",
-                "gpt-4o",
-                "gpt-4o-mini",
-                "o3",
-                "o4-mini"
+                "gpt-5-nano",       // cheapest listed ($0.05 / $0.40)
+                "gpt-6-luna",       // newest efficient default ($0.10 / $0.50)
+                "gpt-4o-mini",      // still cheap classic ($0.15 / $0.60)
+                "gpt-5.6-luna",     // recent cheap tier ($0.20 / $1.20)
+                "gpt-5.4-nano",     // recent nano ($0.20 / $1.25)
+                "gpt-5-mini",       // ($0.25 / $2.00)
+                "gpt-5.4-mini",     // ($0.75 / $4.50)
+                "gpt-6.1-terra",    // recent mid ($1 / $5)
+                "gpt-6.2-sol",      // recent everyday ($2 / $10)
+                "gpt-6.2-astra"     // recent flagship ($8 / $40)
             ]
         case .anthropic:
             return [
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
                 "claude-opus-4-8",
                 "claude-sonnet-4-6",
-                "claude-haiku-4-5-20251001",
-                "claude-3-7-sonnet-latest",
-                "claude-3-5-sonnet-latest",
-                "claude-3-5-haiku-latest",
-                "claude-3-opus-latest"
+                "claude-haiku-4-5-20251001"
             ]
         case .gemini:
             // Stable `-latest` ALIASES, not pinned versions (#400): they always resolve to the current
