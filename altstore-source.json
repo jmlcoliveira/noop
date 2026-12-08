@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.2.5",
+          "buildVersion": "446",
+          "date": "2026-12-08",
+          "localizedDescription": "Pulse 12.2.5 — AltStore resign rebuild.\n\n- Rebuild/resign path for free-account AltStore Classic Update (same product as 12.2.4)\n- Version/build bump only so Classic offers Update without deleting Pulse\n\nUnsigned iPhone build for AltStore / compatible sideloaders.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.5/Pulse-ios-unsigned-v12.2.5.ipa",
+          "size": 22267825,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.2.4",
           "buildVersion": "445",
           "date": "2026-12-04",
@@ -91,12 +100,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.2.4",
-      "buildVersion": "445",
-      "versionDate": "2026-12-04",
-      "versionDescription": "Pulse 12.2.4 — Coach OpenAI fix and refreshed models.\n\n- Fix Coach replies on GPT-5+ / GPT-6: streaming now sends max_completion_tokens\n- OpenAI picker refreshed around recent cheap models (default gpt-6-luna)\n- Show USD list prices (input / output per 1M tokens) next to each model\n- Anthropic curated list updated to Claude 5.5 tier\n\nUnsigned iPhone build for AltStore / compatible sideloaders.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.4/Pulse-ios-unsigned-v12.2.4.ipa",
-      "size": 22267880,
+      "version": "12.2.5",
+      "buildVersion": "446",
+      "versionDate": "2026-12-08",
+      "versionDescription": "Pulse 12.2.5 — AltStore resign rebuild.\n\n- Rebuild/resign path for free-account AltStore Classic Update (same product as 12.2.4)\n- Version/build bump only so Classic offers Update without deleting Pulse\n\nUnsigned iPhone build for AltStore / compatible sideloaders.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.5/Pulse-ios-unsigned-v12.2.5.ipa",
+      "size": 22267825,
       "minOSVersion": "17.0"
     }
   ]
