@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.3.0",
+          "buildVersion": "447",
+          "date": "2026-12-11",
+          "localizedDescription": "Pulse 12.3.0 — slimmer cloud backups (workout HR samples, sleep-window RR; no charging gate) and coaching brief after wake / post-sync catch-up.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.0/Pulse-ios-unsigned-v12.3.0.ipa",
+          "size": 22295158,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.2.5",
           "buildVersion": "446",
           "date": "2026-12-08",
@@ -100,12 +109,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.2.5",
-      "buildVersion": "446",
-      "versionDate": "2026-12-08",
-      "versionDescription": "Pulse 12.2.5 — AltStore resign rebuild.\n\n- Rebuild/resign path for free-account AltStore Classic Update (same product as 12.2.4)\n- Version/build bump only so Classic offers Update without deleting Pulse\n\nUnsigned iPhone build for AltStore / compatible sideloaders.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.2.5/Pulse-ios-unsigned-v12.2.5.ipa",
-      "size": 22267825,
+      "version": "12.3.0",
+      "buildVersion": "447",
+      "versionDate": "2026-12-11",
+      "versionDescription": "Pulse 12.3.0 — slimmer cloud backups (workout HR samples, sleep-window RR; no charging gate) and coaching brief after wake / post-sync catch-up.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.0/Pulse-ios-unsigned-v12.3.0.ipa",
+      "size": 22295158,
       "minOSVersion": "17.0"
     }
   ]
