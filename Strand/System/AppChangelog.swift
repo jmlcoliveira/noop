@@ -6,7 +6,7 @@ enum AppChangelog {
 
     /// Bump this when you add a release below. The "What's New" sheet shows automatically when the
     /// stored last-seen version is behind this. (Decoupled from the bundle version on purpose.)
-    static let currentVersion = "12.2.2"
+    static let currentVersion = "12.3.0"
 
     struct Release: Identifiable {
         let version: String
@@ -18,6 +18,15 @@ enum AppChangelog {
 
     /// Newest first.
     static let releases: [Release] = [
+        Release(
+            version: "12.3.0",
+            title: "Lighter cloud backups and a coaching brief after wake",
+            date: "December 2026",
+            items: [
+                "**Slimmer Pulse cloud backups.** Automatic cloud archives drop full-day heart rate and most daytime RR, keep ~30 s workout HR samples and overnight RR, and strip raw/waveform blobs so uploads stay smaller. Your phone database and manual `.noopbak` exports stay full. Automatic backup no longer waits for charging.",
+                "**Morning brief after wake.** Schedule the coaching brief for a fixed time or about 20 minutes after last night's scored wake. Background strap sync can deliver it without opening Coach; opening the app still catches up if iOS missed a background run.",
+            ]
+        ),
         Release(
             version: "12.2.2",
             title: "Workout notifications and simpler account setup",

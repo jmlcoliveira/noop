@@ -11,7 +11,7 @@ There is no continuous record synchronization or server-side score calculation.
 | --- | --- |
 | Firebase Authentication | Google and email/password sign-in, email verification, password reset and session tokens |
 | `https://pulse.joliveira.xyz` | Authenticated Cloudflare Worker API |
-| Private EU R2 bucket | Full-history archives with Cloudflare encryption at rest |
+| Private EU R2 bucket | Slim cloud archives with Cloudflare encryption at rest |
 | One SQLite Durable Object per account | Device ownership, completed backup index, deletion fencing and retention |
 | Existing iPhone SQLite database | Collection, history and calculations |
 
@@ -37,12 +37,12 @@ Upgrading from a version with only recovery-code protection keeps that mode. You
 change protection for new backups in **Pulse Account & Backup**. Existing archives keep their
 original mode and still need their original recovery code if they had one.
 
-Automatic work is roughly daily when data has changed and the phone is connected to power. It
-defers during active workouts, strap offloads, rescoring, Low Power Mode and serious thermal pressure.
-iOS controls background execution;
-the last-success timestamp is the evidence that a backup completed. Compression and any client encryption
-run away from the main actor. File-backed background URLSession transfers can continue while the
-app is suspended, subject to iOS/network constraints. Force-quitting can cancel background transfers.
+Automatic work is roughly daily when data has changed. It no longer requires the phone to be
+charging. It defers during active workouts, strap offloads, rescoring, Low Power Mode and serious
+thermal pressure. iOS controls background execution; the last-success timestamp is the evidence that
+a backup completed. Compression and any client encryption run away from the main actor. File-backed
+background URLSession transfers can continue while the app is suspended, subject to iOS/network
+constraints. Force-quitting can cancel background transfers.
 
 ## Data format and security
 
@@ -55,10 +55,16 @@ app is suspended, subject to iOS/network constraints. Force-quitting can cancel 
   device and recovery keys, operating system permissions, and sync cursors are excluded.
   The selected custom background photo, enable switch and fill mode are also carried; photo recents
   remain local. Photo staging leaves the current background intact until the database restore commits.
-- Cloud archives use lossless compression. All measured history, database indexes
-  and portable settings are retained; no heart-rate sampling, index deletion or `VACUUM` is performed.
-  Manual `.noopbak` exports retain their existing ZIP format. Cloud restore also accepts the earlier
-  encrypted ZIP payloads.
+- Cloud archives use lossless compression, then a **slim profile** on the staged SQLite copy before
+  upload (local phone DB and manual `.noopbak` exports stay full): drop full-day heart rate; keep
+  ~30 s averaged `hrSample` / `ppgHrSample` rows inside workout windows (±60 s); keep `rrInterval`
+  only inside sleep sessions (±30 min); clear `rawBatch`, `ppgWaveformSample`, `ecgWaveformSample`
+  and `v18AuxSample`; then `VACUUM`. Scores, sleep sessions, workout summaries and dense vitals
+  streams (steps, gravity, skin temp, sleep state) remain. After a slim restore, day HR charts are
+  empty and full historical recompute without day HR is limited; workout detail can still draw a
+  sampled curve. Restore does not re-slim: legacy full cloud archives stay restorable as-is.
+  Manual `.noopbak` exports retain their existing whole-DB ZIP format. Cloud restore also accepts
+  the earlier encrypted ZIP payloads.
 - Each archive carries its protection mode. **Account protected** uploads the compressed archive
   without client-side encryption. The Pulse backup service can read it. **Recovery code protected**
   wraps the compressed archive on the iPhone in AES-256-GCM using 1 MiB chunks, a fresh 32-byte salt

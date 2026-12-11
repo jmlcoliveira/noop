@@ -82,4 +82,179 @@ final class CloudBackupDatabaseTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: copied + "-wal"))
         XCTAssertNil(DatabaseIntegrity.quickCheckFailure(atPath: copied))
     }
+
+    func testSlimForCloudArchiveSamplesWorkoutHRAndClearsHeavyBlobs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("source.sqlite").path
+        let copied = directory.appendingPathComponent("copy.sqlite").path
+        let store = try await WhoopStore(path: source)
+
+        // Workout window: 1_000_000 … 1_001_200 (20 min). Dense 1 Hz HR across the day.
+        let workoutStart = 1_000_000
+        let workoutEnd = 1_001_200
+        let sleepStart = 900_000
+        let sleepEnd = 928_800
+        try await store.registryWriter.write { db in
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source, avgHr, maxHr)
+                VALUES ('my-whoop', ?, ?, 'running', 'manual', 140, 170)
+                """, arguments: [workoutStart, workoutEnd])
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source, avgHr)
+                VALUES ('my-whoop', ?, ?, 'cycling', 'manual', 130)
+                """, arguments: [workoutStart + 10_000, workoutEnd + 10_000])
+            try db.execute(sql: """
+                INSERT INTO sleepSession (deviceId, startTs, endTs, efficiency)
+                VALUES ('my-whoop', ?, ?, 0.9)
+                """, arguments: [sleepStart, sleepEnd])
+            try db.execute(sql: """
+                INSERT INTO dailyMetric (deviceId, day, recovery, strain)
+                VALUES ('my-whoop', '2024-01-15', 66, 12.5)
+                """)
+
+            // Day HR far from workouts (must disappear after slim).
+            for ts in stride(from: 800_000, through: 800_120, by: 1) {
+                try db.execute(sql: """
+                    INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', ?, 72, 1)
+                    """, arguments: [ts])
+            }
+            // Workout HR at 1 Hz across the padded window (must collapse to ~30 s buckets).
+            for ts in stride(from: workoutStart - 60, through: workoutEnd + 60, by: 1) {
+                try db.execute(sql: """
+                    INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', ?, 150, 1)
+                    """, arguments: [ts])
+                try db.execute(sql: """
+                    INSERT INTO ppgHrSample (deviceId, ts, bpm, conf) VALUES ('my-whoop', ?, 149.5, 0.8)
+                    """, arguments: [ts])
+            }
+            // RR inside sleep, at the ±30 min edge, and far outside.
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced)
+                VALUES ('my-whoop', ?, 800, 0, 0)
+                """, arguments: [sleepStart + 60])
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced)
+                VALUES ('my-whoop', ?, 810, 0, 0)
+                """, arguments: [sleepEnd + 1_800])
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced)
+                VALUES ('my-whoop', ?, 820, 0, 0)
+                """, arguments: [sleepEnd + 1_801])
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced)
+                VALUES ('my-whoop', ?, 830, 0, 0)
+                """, arguments: [sleepStart - 1_801])
+
+            try db.execute(sql: """
+                INSERT INTO rawBatch (batchId, deviceId, capturedAt, deviceClockRef, wallClockRef,
+                                     startTs, endTs, frameCount, byteSize, framesBlob)
+                VALUES ('b1', 'my-whoop', 1, 1, 1, 1, 2, 1, 4, X'01020304')
+                """)
+            try db.execute(sql: """
+                INSERT INTO ppgWaveformSample (deviceId, ts, samples, burstIndex, baseCode)
+                VALUES ('my-whoop', 1, X'0102', 0, 0)
+                """)
+            try db.execute(sql: """
+                INSERT INTO ecgWaveformSample (deviceId, ts, sequence, record)
+                VALUES ('my-whoop', 1, 0, X'0102')
+                """)
+            try db.execute(sql: """
+                INSERT INTO v18AuxSample (deviceId, ts, fields) VALUES ('my-whoop', 1, X'0102')
+                """)
+            try db.execute(sql: "UPDATE pairedDevice SET peripheralId = 'local-phone' WHERE id = 'my-whoop'")
+            try db.execute(sql: "INSERT INTO cursors VALUES ('strap_trim', 7)")
+        }
+
+        try CloudBackupDatabase.snapshot(from: source, to: copied)
+        _ = try CloudBackupDatabase.preparePortableCopy(at: copied)
+        try CloudBackupDatabase.slimForCloudArchive(at: copied)
+
+        let slim = try DatabaseQueue(path: copied)
+        let snapshot = try await slim.read { db -> (
+            hrCount: Int, dayHR: Int, ppgCount: Int, rrCount: Int, rrOutside: Int,
+            raw: Int, ppgWave: Int, ecg: Int, v18: Int, workouts: Int, recovery: Double?,
+            peripheral: String?, cursor: Int?, maxGap: Int?
+        ) in
+            let hrCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM hrSample") ?? 0
+            let dayHR = try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM hrSample WHERE ts BETWEEN 800000 AND 800120
+                """) ?? 0
+            let ppgCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ppgHrSample") ?? 0
+            let rrCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rrInterval") ?? 0
+            let rrOutside = try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM rrInterval
+                WHERE ts IN (?, ?)
+                """, arguments: [sleepEnd + 1_801, sleepStart - 1_801]) ?? 0
+            let raw = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rawBatch") ?? 0
+            let ppgWave = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ppgWaveformSample") ?? 0
+            let ecg = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ecgWaveformSample") ?? 0
+            let v18 = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM v18AuxSample") ?? 0
+            let workouts = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM workout") ?? 0
+            let recovery = try Double.fetchOne(db, sql: """
+                SELECT recovery FROM dailyMetric WHERE day = '2024-01-15'
+                """)
+            let peripheral = try String.fetchOne(db, sql: """
+                SELECT peripheralId FROM pairedDevice WHERE id = 'my-whoop'
+                """)
+            let cursor = try Int.fetchOne(db, sql: "SELECT value FROM cursors WHERE name = 'strap_trim'")
+            let maxGap = try Int.fetchOne(db, sql: """
+                SELECT MAX(gap) FROM (
+                    SELECT ts - LAG(ts) OVER (ORDER BY ts) AS gap
+                    FROM hrSample WHERE ts BETWEEN ? AND ?
+                )
+                """, arguments: [workoutStart - 60, workoutEnd + 60])
+            return (hrCount, dayHR, ppgCount, rrCount, rrOutside, raw, ppgWave, ecg, v18,
+                    workouts, recovery, peripheral, cursor, maxGap)
+        }
+
+        // Dense 1 Hz workout window (±60 s pad ≈ 1_321 samples) collapses to ~30 s density.
+        XCTAssertLessThan(snapshot.hrCount, 100)
+        XCTAssertGreaterThan(snapshot.hrCount, 20)
+        XCTAssertEqual(snapshot.dayHR, 0)
+        XCTAssertEqual(snapshot.ppgCount, snapshot.hrCount)
+        XCTAssertEqual(snapshot.rrCount, 2)
+        XCTAssertEqual(snapshot.rrOutside, 0)
+        XCTAssertEqual(snapshot.raw, 0)
+        XCTAssertEqual(snapshot.ppgWave, 0)
+        XCTAssertEqual(snapshot.ecg, 0)
+        XCTAssertEqual(snapshot.v18, 0)
+        XCTAssertEqual(snapshot.workouts, 2)
+        XCTAssertEqual(snapshot.recovery, 66)
+        XCTAssertNil(snapshot.peripheral)
+        XCTAssertNil(snapshot.cursor)
+        if let gap = snapshot.maxGap {
+            XCTAssertGreaterThanOrEqual(gap, 25)
+            XCTAssertLessThanOrEqual(gap, 35)
+        }
+        XCTAssertNil(DatabaseIntegrity.quickCheckFailure(atPath: copied))
+    }
+
+    func testPreparePortableCopyAloneDoesNotSlimHeartRate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("source.sqlite").path
+        let copied = directory.appendingPathComponent("copy.sqlite").path
+        let store = try await WhoopStore(path: source)
+        try await store.registryWriter.write { db in
+            for ts in [1000, 2000, 3000] {
+                try db.execute(sql: """
+                    INSERT INTO hrSample (deviceId, ts, bpm) VALUES ('my-whoop', ?, 70)
+                    """, arguments: [ts])
+            }
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source)
+                VALUES ('my-whoop', 1500, 1600, 'running', 'manual')
+                """)
+        }
+        try CloudBackupDatabase.snapshot(from: source, to: copied)
+        _ = try CloudBackupDatabase.preparePortableCopy(at: copied)
+        let portable = try DatabaseQueue(path: copied)
+        let count = try await portable.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM hrSample") ?? 0
+        }
+        XCTAssertEqual(count, 3)
+    }
 }

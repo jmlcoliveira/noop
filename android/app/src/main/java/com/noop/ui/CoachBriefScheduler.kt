@@ -37,6 +37,11 @@ import java.util.concurrent.TimeUnit
  * SCHEDULING — WorkManager (mirrors [DebugExportScheduler]), not AlarmManager: a brief sliding a few
  * minutes into a maintenance window is fine, and it must survive reboot/app-kill without the
  * exact-alarm permission.
+ *
+ * FOLLOW-UP (Pulse iOS 12.3.0): Swift now also catches up after strap offload / deferred rescore and
+ * offers an "After wake" mode anchored on `sleepSession.endTs`. Android still schedules only at
+ * fixed `timeMinutes` via WorkManager — mirror the post-sync hook and after-wake prefs when parity
+ * is pulled across (keep the same `coachBrief.*` key names).
  */
 object CoachBriefScheduler {
 

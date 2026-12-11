@@ -21,6 +21,7 @@ struct CoachSettingsView: View {
     /// before the split. This screen can now be the first to render them.
     @State private var briefEnabled: Bool = CoachBriefScheduler.isEnabled
     @State private var briefMinutes: Int = CoachBriefScheduler.timeMinutes
+    @State private var briefScheduleMode: CoachBriefScheduler.ScheduleMode = CoachBriefScheduler.scheduleMode
     @State private var briefGenerating = false
     @State private var briefStatus: String?
 
@@ -291,16 +292,32 @@ struct CoachSettingsView: View {
 
                 if briefEnabled {
                     Divider().overlay(StrandPalette.hairline)
-                    HStack {
-                        Text("Time").font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
-                        Spacer()
-                        DatePicker("", selection: briefTimeBinding, displayedComponents: .hourAndMinute)
-                            .labelsHidden()
-                            .accessibilityLabel("Morning brief time")
+                    Picker("Schedule", selection: $briefScheduleMode) {
+                        Text("Fixed time").tag(CoachBriefScheduler.ScheduleMode.fixed)
+                        Text("After wake").tag(CoachBriefScheduler.ScheduleMode.afterWake)
                     }
-                    Text("At \(Platform.deviceNounPhrase == "Mac" ? "this time" : "or soon after"), Pulse will use your key to generate today's brief. Best-effort: \(Platform.deviceNounPhrase) decides exactly when a backgrounded app wakes.")
-                        .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Morning brief schedule")
+                    .onChangeCompat(of: briefScheduleMode) { mode in
+                        CoachBriefScheduler.setScheduleMode(mode, generateBrief: { await coach.generateBrief() })
+                    }
+
+                    if briefScheduleMode == .fixed {
+                        HStack {
+                            Text("Time").font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+                            Spacer()
+                            DatePicker("", selection: briefTimeBinding, displayedComponents: .hourAndMinute)
+                                .labelsHidden()
+                                .accessibilityLabel("Morning brief time")
+                        }
+                        Text("At \(Platform.deviceNounPhrase == "Mac" ? "this time" : "or soon after"), Pulse will use your key to generate today's brief. No sideload build can guarantee an exact minute: \(Platform.deviceNounPhrase) decides when a backgrounded app wakes, and opening Pulse still catches up if a background run was missed. Notifications must stay allowed.")
+                            .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("About \(CoachBriefScheduler.defaultWakeOffsetMinutes) minutes after last night's scored wake — usually during a background strap sync once sleep is scored. Still best-effort if iOS does not wake Pulse; opening the app catches up. Requires overnight sync. Notifications must stay allowed.")
+                            .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     NoopButton(briefGenerating ? "Generating…" : "Generate now", systemImage: "sparkles", kind: .secondary) {
                         generateBriefNow()
                     }

@@ -704,6 +704,11 @@ final class AppModel: ObservableObject {
     var healthWriteBack: (() async -> Void)?
     #endif
 
+    /// Attempt today's coaching brief after scored data lands (offload / deferred rescore). Set by
+    /// `StrandiOSApp` to call `CoachBriefScheduler.catchUpIfDue`. Nil on macOS unless wired; the
+    /// scheduler no-ops when the feature is off or not yet due.
+    var coachBriefCatchUp: ((CoachBriefScheduler.RunSource) async -> Void)?
+
     /// Settle a re-score that is owed (#1538) — one an earlier attempt started and was killed partway
     /// through, or one a background trigger deferred rather than start where it could not finish.
     ///
@@ -746,6 +751,8 @@ final class AppModel: ObservableObject {
         // exist. The bridge coalesces a call that lands during an in-flight write-back.
         await healthWriteBack?()
         #endif
+        // Coaching brief needs scored sleep/recovery; run after widget + Health, same as #980 / #1021.
+        await coachBriefCatchUp?(.postRescore)
     }
 
     private func refreshAfterCompletedBackfill() async {
@@ -786,6 +793,8 @@ final class AppModel: ObservableObject {
         // Set by StrandiOSApp; nil on macOS and in tests, where there is no bridge.
         await healthWriteBack?()
         #endif
+        // Same post-sync hook as deferred rescore: deliver the morning brief without requiring the UI.
+        await coachBriefCatchUp?(.postOffload)
     }
 
     /// Fold a fresh reading into the smoothing window and republish a stable bpm.

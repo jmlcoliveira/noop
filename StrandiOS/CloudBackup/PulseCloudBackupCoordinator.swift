@@ -570,7 +570,7 @@ final class PulseCloudBackupCoordinator: ObservableObject {
             activity = .uploading(nil)
             return
         }
-        if deferAutomaticBackupIfNeeded(force: force, needsExternalPower: preferences.pending == nil) { return }
+        if deferAutomaticBackupIfNeeded(force: force) { return }
         guard ProcessInfo.processInfo.thermalState != .critical else { throw LocalActionError.thermalLimit }
         try requireTransferNetwork()
         let initialCredential = try await credential()
@@ -595,7 +595,7 @@ final class PulseCloudBackupCoordinator: ObservableObject {
                 try await abortAbandonedUpload(device: device, credential: initialCredential)
             }
         }
-        if deferAutomaticBackupIfNeeded(force: force, needsExternalPower: true) { return }
+        if deferAutomaticBackupIfNeeded(force: force) { return }
         guard ProcessInfo.processInfo.thermalState != .critical else { throw LocalActionError.thermalLimit }
         let protection = self.protection
         let key: CloudBackupRecoveryKey?
@@ -643,23 +643,18 @@ final class PulseCloudBackupCoordinator: ObservableObject {
         try await enqueue(pending, device: device)
     }
 
-    private func deferAutomaticBackupIfNeeded(force: Bool, needsExternalPower: Bool) -> Bool {
+    /// Automatic backup still defers for Low Power Mode, serious/critical thermal pressure, and
+    /// in-progress local work. It no longer waits for external power / charging.
+    private func deferAutomaticBackupIfNeeded(force: Bool) -> Bool {
         guard !force else { return false }
         let process = ProcessInfo.processInfo
         guard process.isLowPowerModeEnabled || process.thermalState == .serious
-                || process.thermalState == .critical || Self.localWorkInProgress()
-                || (needsExternalPower && !isOnExternalPower) else {
+                || process.thermalState == .critical || Self.localWorkInProgress() else {
             return false
         }
         preferences.nextAttempt = Date().addingTimeInterval(60 * 60)
         persist()
         return true
-    }
-
-    private var isOnExternalPower: Bool {
-        let phone = UIDevice.current
-        if !phone.isBatteryMonitoringEnabled { phone.isBatteryMonitoringEnabled = true }
-        return phone.batteryState == .charging || phone.batteryState == .full
     }
 
     private func enqueue(_ pending: PulseCloudPendingUpload, device: PulseCloudDevice) async throws {

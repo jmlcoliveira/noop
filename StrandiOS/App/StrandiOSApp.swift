@@ -183,6 +183,40 @@ struct StrandiOSApp: App {
         model.healthWriteBack = { [weak bridge] in
             _ = await bridge?.writeBackAfterNewData()
         }
+        // Primary-sleep wake for after-wake brief scheduling — same resolver Today/Sleep use.
+        CoachBriefScheduler.resolvePrimaryWakeEndTs = { [weak model] in
+            await Self.primaryWakeEndTs(for: model)
+        }
+        // Post-offload / deferred-rescore catch-up so a background strap sync can deliver today's brief
+        // without opening Coach (mirrors healthWriteBack / WidgetSnapshot.publish).
+        model.coachBriefCatchUp = { [weak model] source in
+            guard let model else { return }
+            let wake = await Self.primaryWakeEndTs(for: model)
+            CoachBriefScheduler.noteWakeAndRescheduleIfNeeded(wakeEndTs: wake) {
+                await model.coach.generateBrief()
+            }
+            _ = await CoachBriefScheduler.catchUpIfDue(source: source) {
+                await model.coach.generateBrief()
+            }
+        }
+    }
+
+    /// Bridged main-night wake (`endTs`) for sessions ending on the local calendar day.
+    /// Uses `allSleepSessions` so Bluetooth-only installs (computed source only) still resolve a wake.
+    private static func primaryWakeEndTs(for model: AppModel?) async -> Int64? {
+        guard let model else { return nil }
+        let now = Date()
+        let cal = Calendar.current
+        let sessions = await model.repo.allSleepSessions(days: 3)
+        let todaySessions = sessions.filter {
+            cal.isDate(Date(timeIntervalSince1970: TimeInterval($0.endTs)), inSameDayAs: now)
+        }
+        guard !todaySessions.isEmpty else { return nil }
+        let habitual = await model.repo.habitualMidsleepSec()
+        guard let span = SleepView.mainNightSpan(todaySessions, habitualMidsleepSec: habitual) else {
+            return Int64(todaySessions.map(\.endTs).max() ?? 0)
+        }
+        return Int64(span.end)
     }
 
     /// The Shortcut-import alert's presentation binding, hoisted OUT of the `.alert` chain.

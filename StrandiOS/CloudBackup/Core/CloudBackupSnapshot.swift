@@ -99,6 +99,9 @@ enum CloudBackupSnapshot {
         }
         try CloudBackupDatabase.snapshot(from: sourcePath, to: database.path)
         _ = try CloudBackupDatabase.preparePortableCopy(at: database.path)
+        // Cloud upload only: drop day HR / daytime RR / raw waveforms. Restore still uses
+        // preparePortableCopy alone so legacy full archives remain restorable as-is.
+        try CloudBackupDatabase.slimForCloudArchive(at: database.path)
 
         let settings = DataBackup.currentSettingsJSON()
         let preferences = try CloudBackupPreferences.currentJSON()

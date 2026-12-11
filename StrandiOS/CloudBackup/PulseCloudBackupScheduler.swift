@@ -22,7 +22,7 @@ enum PulseCloudBackupScheduler {
     static func schedule(after date: Date) {
         let request = BGProcessingTaskRequest(identifier: taskIdentifier)
         request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = true
+        request.requiresExternalPower = false
         request.earliestBeginDate = date
         cancel()
         try? BGTaskScheduler.shared.submit(request)

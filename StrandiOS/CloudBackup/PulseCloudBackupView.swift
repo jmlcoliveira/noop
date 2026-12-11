@@ -269,7 +269,7 @@ struct PulseCloudBackupView: View {
         Toggle("Automatic backup", isOn: Binding(get: { cloud.automatic }, set: { cloud.setAutomatic($0) }))
             .tint(StrandPalette.accent)
             .disabled(cloud.activity != nil || !cloud.canBackUp || cloud.backupsDeletionPending)
-        help("Pulse checks for changes about once a day while your iPhone is charging. iOS decides when it can run in the background.")
+        help("Pulse checks for changes about once a day when automatic backup is on and the network allows it. iOS decides when it can run in the background. Cloud archives keep scores and sessions; they drop full-day heart rate and most daytime RR to stay small.")
         if let date = cloud.lastSuccess ?? cloud.state?.backups.first?.createdAt {
             let formatted = date.formatted(date: .abbreviated, time: .shortened)
             help("Last successful backup \(formatted)")

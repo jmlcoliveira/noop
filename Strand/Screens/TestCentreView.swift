@@ -377,6 +377,25 @@ struct TestCentreView: View {
 
                 Divider().overlay(StrandPalette.hairline)
 
+                // #2553: surface a BG-task identity fault here, not only behind the environment dump —
+                // Coach brief / re-score / Health write-back will not register when the permitted list
+                // disagrees with the running bundle id (typical after a free-account re-sign).
+                #if os(iOS)
+                if let fault = IOSDiagnostics.backgroundTaskIdentityFault() {
+                    Text(fault)
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.statusWarning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Background task identity fault")
+                }
+                if let source = CoachBriefScheduler.lastRunSource {
+                    Text("Coach brief last run source: \(source)")
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                #endif
+
                 // Environment dump: the IOSDiagnostics-backed block exportableLogText already carries,
                 // surfaced as a copyable readout (spec section 3.4).
                 NoopButton("Copy environment dump", systemImage: "info.circle", kind: .secondary) {
