@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.3.1",
+          "buildVersion": "448",
+          "date": "2026-12-17",
+          "localizedDescription": "Pulse 12.3.1. Unsigned iPhone build so AltStore Classic can install a fresh signature over the current app.\n\nThe IPA still requests Apple Health. On a free Apple ID, AltStore keeps Health only when the existing App ID already has that capability.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.1/Pulse-ios-unsigned-v12.3.1.ipa",
+          "size": 22294737,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.0",
           "buildVersion": "447",
           "date": "2026-12-11",
@@ -109,12 +118,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.3.0",
-      "buildVersion": "447",
-      "versionDate": "2026-12-11",
-      "versionDescription": "Pulse 12.3.0 — slimmer cloud backups (workout HR samples, sleep-window RR; no charging gate) and coaching brief after wake / post-sync catch-up.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.0/Pulse-ios-unsigned-v12.3.0.ipa",
-      "size": 22295158,
+      "version": "12.3.1",
+      "buildVersion": "448",
+      "versionDate": "2026-12-17",
+      "versionDescription": "Pulse 12.3.1. Unsigned iPhone build so AltStore Classic can install a fresh signature over the current app.\n\nThe IPA still requests Apple Health. On a free Apple ID, AltStore keeps Health only when the existing App ID already has that capability.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.1/Pulse-ios-unsigned-v12.3.1.ipa",
+      "size": 22294737,
       "minOSVersion": "17.0"
     }
   ]
