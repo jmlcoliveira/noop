@@ -10,6 +10,7 @@ import com.noop.ble.SourceIdentity
 import com.noop.ble.WhoopBleClient
 import com.noop.ble.WhoopModel
 import com.noop.data.DeviceRegistry
+import com.noop.data.LocalHistoryRetention
 import com.noop.data.WhoopDatabase
 import com.noop.data.WhoopRepository
 import com.noop.ui.NoopPrefs
@@ -59,6 +60,9 @@ class NoopApplication : Application() {
         // case it exists for is a strap that stopped talking. Scheduled here rather than beside a widget
         // so it does not inherit that widget's lifecycle. KEEP, so this is a no-op once scheduled.
         com.noop.notif.StaleBatteryWorker.ensureScheduled(this)
+        Thread {
+            runCatching { LocalHistoryRetention.runIfDue(this) }
+        }.start()
     }
 
     /** Process-wide Room-backed store. One instance shared by the UI and the background service. */

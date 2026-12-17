@@ -813,6 +813,7 @@ final class Repository: ObservableObject {
                 return nil
             }
             try? await s.upsertDevice(id: deviceId, mac: nil, name: "WHOOP")
+            LocalHistoryMaintenance.scheduleIfDue(store: s)
             return s
         }
         storeOpenTask = task

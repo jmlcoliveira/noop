@@ -48,6 +48,46 @@ public enum CloudBackupDatabase {
     /// sleep windows, and raw/waveform blobs. Timestamps in this store are Unix seconds, so the
     /// 30 s HR buckets use `ts / 30` (not milliseconds). Call only from the cloud snapshot prepare
     /// path — restore continues to use `preparePortableCopy` alone so legacy full archives stay intact.
+    /// Build the cloud archive database by inserting the rows the slim profile keeps.
+    ///
+    /// The SQLite backup API would materialise a second full-size file and only then delete
+    /// most of it. This writes the kept rows into a new database, so peak extra space is the
+    /// archive itself. The live store is not modified. `preparePortableCopy` still has to run
+    /// on the result to clear pairing identifiers and cursors.
+    public static func exportSlimSnapshot(from sourcePath: String, to destinationPath: String) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationPath) {
+            try fm.removeItem(atPath: destinationPath)
+        }
+        for suffix in ["-wal", "-shm"] {
+            try? fm.removeItem(atPath: destinationPath + suffix)
+        }
+        let destination = try DatabaseQueue(path: destinationPath)
+        try WhoopStore.makeMigrator().migrate(destination)
+        try destination.close()
+
+        var config = Configuration()
+        config.busyMode = .timeout(30)
+        config.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA foreign_keys = OFF")
+        }
+        let source = try DatabaseQueue(path: sourcePath, configuration: config)
+        try source.writeWithoutTransaction { db in
+            try db.execute(sql: "ATTACH DATABASE ? AS snap", arguments: [destinationPath])
+            do {
+                try db.execute(sql: "BEGIN IMMEDIATE")
+                try copyKeptRows(into: "snap", db: db)
+                try db.execute(sql: "COMMIT")
+            } catch {
+                try? db.execute(sql: "ROLLBACK")
+                try? db.execute(sql: "DETACH DATABASE snap")
+                throw error
+            }
+            try db.execute(sql: "DETACH DATABASE snap")
+        }
+        try source.close()
+    }
+
     public static func slimForCloudArchive(at path: String) throws {
         let database = try DatabaseQueue(path: path)
         try database.write { db in
@@ -137,6 +177,112 @@ public enum CloudBackupDatabase {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
         }
+    }
+
+    /// Tables whose bytes the cloud archive drops entirely. Local retention does not use this;
+    /// those tables already have their own row caps.
+    static let heavyBlobTables: Set<String> = [
+        "rawBatch", "ppgWaveformSample", "ecgWaveformSample", "v18AuxSample",
+    ]
+
+    /// Per-second streams dropped once they age out of the on-device hot window.
+    /// Scores, sleep, workouts, and `metricSeries` are not in this list.
+    static let agedScalarTables: [String] = [
+        "spo2Sample", "skinTempSample", "respSample", "gravitySample",
+        "stepSample", "sleepStateSample", "event", "battery",
+    ]
+
+    private static func copyKeptRows(into schema: String, db: Database) throws {
+        let tables = try String.fetchAll(db, sql: """
+            SELECT name FROM main.sqlite_master
+            WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations'
+            ORDER BY name
+            """)
+        let destinationTables = Set(try String.fetchAll(db, sql: """
+            SELECT name FROM \(schema).sqlite_master WHERE type = 'table'
+            """))
+        for table in destinationTables where table != "grdb_migrations" && !table.hasPrefix("sqlite_") {
+            try db.execute(sql: "DELETE FROM \(schema).\(quote(table))")
+        }
+        for table in tables where destinationTables.contains(table) {
+            switch table {
+            case "hrSample":
+                try db.execute(sql: """
+                    INSERT INTO \(schema).hrSample (deviceId, ts, bpm, synced)
+                    \(workoutHeartRateSelect(alias: "h"))
+                    """)
+            case "ppgHrSample":
+                try db.execute(sql: """
+                    INSERT INTO \(schema).ppgHrSample (deviceId, ts, bpm, conf)
+                    \(workoutPpgHeartRateSelect(alias: "h"))
+                    """)
+            case "rrInterval":
+                try db.execute(sql: """
+                    INSERT INTO \(schema).rrInterval
+                    SELECT * FROM main.rrInterval
+                    WHERE \(sleepWindowPredicate(table: "rrInterval"))
+                    """)
+            case let name where heavyBlobTables.contains(name):
+                break
+            default:
+                try db.execute(sql: """
+                    INSERT INTO \(schema).\(quote(table))
+                    SELECT * FROM main.\(quote(table))
+                    """)
+            }
+        }
+    }
+
+    static func workoutHeartRateSelect(alias: String, olderThan cutoffSQL: String = "") -> String {
+        """
+        SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, h.synced AS synced
+        FROM (
+            SELECT \(alias).deviceId AS deviceId,
+                   (\(alias).ts / 30) AS bucket,
+                   MIN(\(alias).ts) AS ts,
+                   CAST(ROUND(AVG(CAST(\(alias).bpm AS REAL))) AS INTEGER) AS bpm
+            FROM hrSample \(alias)
+            WHERE EXISTS (
+                SELECT 1 FROM workout w
+                WHERE w.deviceId = \(alias).deviceId
+                  AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
+            )
+            \(cutoffSQL)
+            GROUP BY \(alias).deviceId, (\(alias).ts / 30)
+        ) b
+        JOIN hrSample h ON h.deviceId = b.deviceId AND h.ts = b.ts
+        """
+    }
+
+    static func workoutPpgHeartRateSelect(alias: String, olderThan cutoffSQL: String = "") -> String {
+        """
+        SELECT \(alias).deviceId AS deviceId,
+               MIN(\(alias).ts) AS ts,
+               AVG(\(alias).bpm) AS bpm,
+               AVG(\(alias).conf) AS conf
+        FROM ppgHrSample \(alias)
+        WHERE EXISTS (
+            SELECT 1 FROM workout w
+            WHERE w.deviceId = \(alias).deviceId
+              AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
+        )
+        \(cutoffSQL)
+        GROUP BY \(alias).deviceId, (\(alias).ts / 30)
+        """
+    }
+
+    static func sleepWindowPredicate(table: String) -> String {
+        """
+        EXISTS (
+            SELECT 1 FROM sleepSession s
+            WHERE s.deviceId = \(table).deviceId
+              AND \(table).ts BETWEEN (s.startTs - 1800) AND (s.endTs + 1800)
+        )
+        """
+    }
+
+    private static func quote(_ identifier: String) -> String {
+        "\"\(identifier.replacingOccurrences(of: "\"", with: "\"\""))\""
     }
 
     private static func tableExists(_ name: String, db: Database) throws -> Bool {

@@ -97,11 +97,10 @@ enum CloudBackupSnapshot {
         defer {
             for url in [database, archive, compressed] { try? fm.removeItem(at: url) }
         }
-        try CloudBackupDatabase.snapshot(from: sourcePath, to: database.path)
+        // Insert kept rows into a new file. A full SQLite backup would hold a second copy of
+        // the live database until slim and VACUUM finished.
+        try CloudBackupDatabase.exportSlimSnapshot(from: sourcePath, to: database.path)
         _ = try CloudBackupDatabase.preparePortableCopy(at: database.path)
-        // Cloud upload only: drop day HR / daytime RR / raw waveforms. Restore still uses
-        // preparePortableCopy alone so legacy full archives remain restorable as-is.
-        try CloudBackupDatabase.slimForCloudArchive(at: database.path)
 
         let settings = DataBackup.currentSettingsJSON()
         let preferences = try CloudBackupPreferences.currentJSON()

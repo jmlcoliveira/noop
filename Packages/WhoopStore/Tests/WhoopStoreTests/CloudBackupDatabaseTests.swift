@@ -257,4 +257,129 @@ final class CloudBackupDatabaseTests: XCTestCase {
         }
         XCTAssertEqual(count, 3)
     }
+
+    func testExportSlimSnapshotMatchesPostCopySlim() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("source.sqlite").path
+        let copied = directory.appendingPathComponent("copy.sqlite").path
+        let exported = directory.appendingPathComponent("export.sqlite").path
+        let store = try await WhoopStore(path: source)
+        let workoutStart = 1_000_000
+        try await store.registryWriter.write { db in
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source)
+                VALUES ('my-whoop', ?, ?, 'running', 'manual')
+                """, arguments: [workoutStart, workoutStart + 90])
+            try db.execute(sql: """
+                INSERT INTO sleepSession (deviceId, startTs, endTs) VALUES ('my-whoop', 900000, 901000)
+                """)
+            try db.execute(sql: """
+                INSERT INTO dailyMetric (deviceId, day, recovery) VALUES ('my-whoop', '2024-01-15', 66)
+                """)
+            for ts in [800_000, workoutStart, workoutStart + 1, workoutStart + 40] {
+                try db.execute(sql: """
+                    INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', ?, 120, 1)
+                    """, arguments: [ts])
+            }
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced) VALUES ('my-whoop', 900100, 800, 0, 0)
+                """)
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced) VALUES ('my-whoop', 100, 800, 0, 0)
+                """)
+            try db.execute(sql: """
+                INSERT INTO rawBatch (batchId, deviceId, capturedAt, deviceClockRef, wallClockRef,
+                                     startTs, endTs, frameCount, byteSize, framesBlob)
+                VALUES ('b1', 'my-whoop', 1, 1, 1, 1, 2, 1, 4, X'01020304')
+                """)
+        }
+
+        try CloudBackupDatabase.snapshot(from: source, to: copied)
+        _ = try CloudBackupDatabase.preparePortableCopy(at: copied)
+        try CloudBackupDatabase.slimForCloudArchive(at: copied)
+        try CloudBackupDatabase.exportSlimSnapshot(from: source, to: exported)
+        _ = try CloudBackupDatabase.preparePortableCopy(at: exported)
+
+        let left = try await heartRateRows(at: copied)
+        let right = try await heartRateRows(at: exported)
+        XCTAssertEqual(left.map { "\($0.ts):\($0.bpm)" }, right.map { "\($0.ts):\($0.bpm)" })
+        XCTAssertFalse(right.contains { $0.ts == 800_000 })
+        let exportedQueue = try DatabaseQueue(path: exported)
+        let (rr, raw, recovery) = try await exportedQueue.read { db in
+            let rr = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rrInterval") ?? 0
+            let raw = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rawBatch") ?? 0
+            let recovery = try Double.fetchOne(db, sql: "SELECT recovery FROM dailyMetric")
+            return (rr, raw, recovery)
+        }
+        XCTAssertEqual(rr, 1)
+        XCTAssertEqual(raw, 0)
+        XCTAssertEqual(recovery, 66)
+        let live = try await store.registryWriter.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM hrSample") ?? 0
+        }
+        XCTAssertEqual(live, 4)
+    }
+
+    func testLocalRetentionKeepsRecentSamplesAndSlimsOlderHeartRate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try await WhoopStore(path: directory.appendingPathComponent("source.sqlite").path)
+        let now = 20_000_000
+        let recent = now - 3_600
+        let old = now - LocalHistoryRetention.hotWindowSeconds - 86_400
+        try await store.registryWriter.write { db in
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source)
+                VALUES ('my-whoop', ?, ?, 'running', 'manual')
+                """, arguments: [old, old + 90])
+            try db.execute(sql: """
+                INSERT INTO sleepSession (deviceId, startTs, endTs) VALUES ('my-whoop', ?, ?)
+                """, arguments: [old - 5_000, old - 4_000])
+            try db.execute(sql: """
+                INSERT INTO dailyMetric (deviceId, day, recovery) VALUES ('my-whoop', '2020-01-01', 50)
+                """)
+            for ts in [old - 100_000, old, old + 1, old + 40, recent, recent + 1] {
+                try db.execute(sql: """
+                    INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', ?, 110, 1)
+                    """, arguments: [ts])
+            }
+            try db.execute(sql: """
+                INSERT INTO rrInterval (deviceId, ts, rrMs, seq, synced) VALUES
+                ('my-whoop', ?, 800, 0, 0), ('my-whoop', ?, 810, 0, 0), ('my-whoop', ?, 820, 0, 0)
+                """, arguments: [old - 4_500, old - 100_000, recent])
+            try db.execute(sql: """
+                INSERT INTO spo2Sample (deviceId, ts, red, ir, synced) VALUES
+                ('my-whoop', ?, 1, 1, 0), ('my-whoop', ?, 1, 1, 0)
+                """, arguments: [old, recent])
+        }
+
+        try await store.retainLocalHistory(now: now)
+        let rows = try await store.registryWriter.read { db -> (hr: [Int], rr: Int, spo2: Int, recovery: Double?) in
+            let hr = try Int.fetchAll(db, sql: "SELECT ts FROM hrSample ORDER BY ts")
+            let rr = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rrInterval") ?? 0
+            let spo2 = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM spo2Sample") ?? 0
+            let recovery = try Double.fetchOne(db, sql: "SELECT recovery FROM dailyMetric")
+            return (hr, rr, spo2, recovery)
+        }
+        XCTAssertFalse(rows.hr.contains(old - 100_000))
+        XCTAssertTrue(rows.hr.contains(old) || rows.hr.contains(old + 1) || rows.hr.contains(old + 40))
+        XCTAssertLessThan(rows.hr.filter { $0 < recent }.count, 3)
+        XCTAssertTrue(rows.hr.contains(recent))
+        XCTAssertTrue(rows.hr.contains(recent + 1))
+        XCTAssertEqual(rows.rr, 2)
+        XCTAssertEqual(rows.spo2, 1)
+        XCTAssertEqual(rows.recovery, 50)
+    }
+
+    private func heartRateRows(at path: String) async throws -> [(ts: Int, bpm: Int)] {
+        let queue = try DatabaseQueue(path: path)
+        return try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT ts, bpm FROM hrSample ORDER BY ts").map {
+                (ts: $0["ts"] as Int, bpm: $0["bpm"] as Int)
+            }
+        }
+    }
 }

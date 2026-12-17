@@ -46,8 +46,9 @@ constraints. Force-quitting can cancel background transfers.
 
 ## Data format and security
 
-- `CloudBackupDatabase.snapshot` uses SQLite's backup API to capture a committed view including WAL
-  pages while recording can continue. It does not copy a live main database file after a checkpoint.
+- The cloud archive is built by inserting the rows it keeps into a new database, read from the
+  live store (including WAL) without first copying the full file. Recording can continue; the
+  extra disk space is the archive, not a second copy of the phone database.
 - The portable copy retains stored history, runs supported schema migrations in staging, and clears
   source-device cursors and peripheral pairing identifiers. The cloud archive includes
   `pulse-preferences.json` for portable preferences such as profile details (including date of
@@ -55,9 +56,11 @@ constraints. Force-quitting can cancel background transfers.
   device and recovery keys, operating system permissions, and sync cursors are excluded.
   The selected custom background photo, enable switch and fill mode are also carried; photo recents
   remain local. Photo staging leaves the current background intact until the database restore commits.
-- Cloud archives use lossless compression, then a **slim profile** on the staged SQLite copy before
-  upload (local phone DB and manual `.noopbak` exports stay full): drop full-day heart rate; keep
-  ~30 s averaged `hrSample` / `ppgHrSample` rows inside workout windows (±60 s); keep `rrInterval`
+- Cloud archives use lossless compression, then a **slim profile** written as the archive is built
+  (manual `.noopbak` exports stay full). The phone keeps 90 days of per-second samples. Older heart
+  rate collapses to workout buckets, older RR stays inside sleep, and other aged per-second streams
+  are removed. The archive drops full-day heart rate and keeps
+  ~30 s averaged `hrSample` / `ppgHrSample` rows inside workout windows (±60 s), and keeps `rrInterval`
   only inside sleep sessions (±30 min); clear `rawBatch`, `ppgWaveformSample`, `ecgWaveformSample`
   and `v18AuxSample`; then `VACUUM`. Scores, sleep sessions, workout summaries and dense vitals
   streams (steps, gravity, skin temp, sleep state) remain. After a slim restore, day HR charts are

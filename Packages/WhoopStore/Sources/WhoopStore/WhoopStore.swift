@@ -188,6 +188,16 @@ public actor WhoopStore {
         try checkpointWALImpl()
     }
 
+    /// Drop per-second history older than the hot window, then return the freed pages to the
+    /// filesystem. The rewrite runs off the caller's thread. VACUUM is separate from the delete
+    /// transaction because SQLite refuses it inside one.
+    public func retainLocalHistory(now: Int) async throws {
+        let changed = try syncWrite { db in
+            try LocalHistoryRetention.apply(db, now: now)
+        }
+        if changed { try vacuumImpl() }
+    }
+
     /// #1410: append one app-level event (e.g. `APP_VERSION_CHANGED`) onto the event table. Idempotent on
     /// the `(deviceId, ts, kind)` primary key. Twin of Android `WhoopRepository.recordEvent`.
     public func recordEvent(deviceId: String, ts: Int, kind: String, payloadJSON: String) async throws {
@@ -204,6 +214,12 @@ public actor WhoopStore {
     private func checkpointWALImpl() throws {
         try dbWriter.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+        }
+    }
+
+    private func vacuumImpl() throws {
+        try dbWriter.writeWithoutTransaction { db in
+            try db.execute(sql: "VACUUM")
         }
     }
 
