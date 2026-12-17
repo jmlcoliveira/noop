@@ -72,22 +72,24 @@ object LocalHistoryRetention {
         db.execSQL(
             """
             CREATE TEMP TABLE hr_aged_keep AS
-            SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, h.synced AS synced
+            SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, src.synced AS synced
             FROM (
-                SELECT h.deviceId AS deviceId,
-                       (h.ts / 30) AS bucket,
-                       MIN(h.ts) AS ts,
-                       CAST(ROUND(AVG(CAST(h.bpm AS REAL))) AS INTEGER) AS bpm
-                FROM hrSample h
-                WHERE EXISTS (
-                    SELECT 1 FROM workout w
-                    WHERE w.deviceId = h.deviceId
-                      AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-                )
-                AND h.ts < ?
-                GROUP BY h.deviceId, (h.ts / 30)
+                SELECT s.deviceId AS deviceId,
+                       (s.ts / 30) AS bucket,
+                       MIN(s.ts) AS ts,
+                       CAST(ROUND(AVG(CAST(s.bpm AS REAL))) AS INTEGER) AS bpm
+                FROM (
+                    SELECT DISTINCT h.deviceId AS deviceId, h.ts AS ts, h.bpm AS bpm
+                    FROM workout w
+                    JOIN hrSample h
+                      ON h.deviceId = w.deviceId
+                     AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
+                    WHERE 1 = 1
+                    AND h.ts < ?
+                ) s
+                GROUP BY s.deviceId, (s.ts / 30)
             ) b
-            JOIN hrSample h ON h.deviceId = b.deviceId AND h.ts = b.ts
+            JOIN hrSample src ON src.deviceId = b.deviceId AND src.ts = b.ts
             """.trimIndent(),
             arrayOf(cutoff),
         )
@@ -107,18 +109,20 @@ object LocalHistoryRetention {
         db.execSQL(
             """
             CREATE TEMP TABLE ppg_aged_keep AS
-            SELECT h.deviceId AS deviceId,
-                   MIN(h.ts) AS ts,
-                   AVG(h.bpm) AS bpm,
-                   AVG(h.conf) AS conf
-            FROM ppgHrSample h
-            WHERE EXISTS (
-                SELECT 1 FROM workout w
-                WHERE w.deviceId = h.deviceId
-                  AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-            )
-            AND h.ts < ?
-            GROUP BY h.deviceId, (h.ts / 30)
+            SELECT s.deviceId AS deviceId,
+                   MIN(s.ts) AS ts,
+                   AVG(s.bpm) AS bpm,
+                   AVG(s.conf) AS conf
+            FROM (
+                SELECT DISTINCT h.deviceId AS deviceId, h.ts AS ts, h.bpm AS bpm, h.conf AS conf
+                FROM workout w
+                JOIN ppgHrSample h
+                  ON h.deviceId = w.deviceId
+                 AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
+                WHERE 1 = 1
+                AND h.ts < ?
+            ) s
+            GROUP BY s.deviceId, (s.ts / 30)
             """.trimIndent(),
             arrayOf(cutoff),
         )

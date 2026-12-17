@@ -374,6 +374,31 @@ final class CloudBackupDatabaseTests: XCTestCase {
         XCTAssertEqual(rows.recovery, 50)
     }
 
+    func testOverlappingWorkoutsDoNotAverageAHeartRateSampleTwice() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("source.sqlite").path
+        let exported = directory.appendingPathComponent("export.sqlite").path
+        let store = try await WhoopStore(path: source)
+        try await store.registryWriter.write { db in
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source) VALUES
+                ('my-whoop', 900, 1100, 'running', 'manual'),
+                ('my-whoop', 900, 940, 'cycling', 'manual')
+                """)
+            try db.execute(sql: """
+                INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES
+                ('my-whoop', 1000, 100, 1),
+                ('my-whoop', 1010, 200, 1),
+                ('my-whoop', 9000, 180, 1)
+                """)
+        }
+        try CloudBackupDatabase.exportSlimSnapshot(from: source, to: exported)
+        let rows = try await heartRateRows(at: exported)
+        XCTAssertEqual(rows.map { "\($0.ts):\($0.bpm)" }, ["1000:150"])
+    }
+
     func testExportSlimSnapshotReportsTheStepItIsOn() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

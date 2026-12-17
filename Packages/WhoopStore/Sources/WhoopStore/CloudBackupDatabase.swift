@@ -130,24 +130,8 @@ public enum CloudBackupDatabase {
     /// ±60 s around each workout; one averaged row per device and 30 s bucket.
     private static func slimWorkoutHeartRate(_ db: Database) throws {
         try db.execute(sql: """
-            CREATE TEMP TABLE hr_buckets AS
-            SELECT h.deviceId AS deviceId,
-                   (h.ts / 30) AS bucket,
-                   MIN(h.ts) AS ts,
-                   CAST(ROUND(AVG(CAST(h.bpm AS REAL))) AS INTEGER) AS bpm
-            FROM hrSample h
-            WHERE EXISTS (
-                SELECT 1 FROM workout w
-                WHERE w.deviceId = h.deviceId
-                  AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-            )
-            GROUP BY h.deviceId, (h.ts / 30)
-            """)
-        try db.execute(sql: """
             CREATE TEMP TABLE hrSample_keep AS
-            SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, h.synced AS synced
-            FROM hr_buckets b
-            JOIN hrSample h ON h.deviceId = b.deviceId AND h.ts = b.ts
+            \(workoutHeartRateSelect(alias: "h"))
             """)
         try db.execute(sql: "DELETE FROM hrSample")
         try db.execute(sql: """
@@ -155,21 +139,10 @@ public enum CloudBackupDatabase {
             SELECT deviceId, ts, bpm, synced FROM hrSample_keep
             """)
         try db.execute(sql: "DROP TABLE hrSample_keep")
-        try db.execute(sql: "DROP TABLE hr_buckets")
 
         try db.execute(sql: """
             CREATE TEMP TABLE ppgHrSample_keep AS
-            SELECT h.deviceId AS deviceId,
-                   MIN(h.ts) AS ts,
-                   AVG(h.bpm) AS bpm,
-                   AVG(h.conf) AS conf
-            FROM ppgHrSample h
-            WHERE EXISTS (
-                SELECT 1 FROM workout w
-                WHERE w.deviceId = h.deviceId
-                  AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-            )
-            GROUP BY h.deviceId, (h.ts / 30)
+            \(workoutPpgHeartRateSelect(alias: "h"))
             """)
         try db.execute(sql: "DELETE FROM ppgHrSample")
         try db.execute(sql: """
@@ -238,10 +211,15 @@ public enum CloudBackupDatabase {
                     \(workoutPpgHeartRateSelect(alias: "h"))
                     """)
             case "rrInterval":
+                // Drive from the few sleep sessions. A filter over every RR row does not use
+                // the (deviceId, ts) key and stalls the backup on a full history.
                 try db.execute(sql: """
                     INSERT INTO \(schema).rrInterval
-                    SELECT * FROM main.rrInterval
-                    WHERE \(sleepWindowPredicate(table: "rrInterval"))
+                    SELECT DISTINCT r.*
+                    FROM main.sleepSession s
+                    JOIN main.rrInterval r
+                      ON r.deviceId = s.deviceId
+                     AND r.ts BETWEEN (s.startTs - 1800) AND (s.endTs + 1800)
                     """)
             default:
                 try db.execute(sql: """
@@ -253,41 +231,51 @@ public enum CloudBackupDatabase {
         }
     }
 
+    /// 30-second workout buckets. The scan starts at `workout` and range-reads `hrSample`
+    /// through its (deviceId, ts) primary key. Filtering from the heart-rate table instead
+    /// reads every stored second, which is what left a backup sitting on this step.
+    /// `DISTINCT` keeps a sample covered by two workouts from being averaged twice.
+    /// `cutoffSQL` is an optional `AND <alias>.ts < ?` fragment; the caller binds the value.
     static func workoutHeartRateSelect(alias: String, olderThan cutoffSQL: String = "") -> String {
         """
-        SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, h.synced AS synced
+        SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, src.synced AS synced
         FROM (
-            SELECT \(alias).deviceId AS deviceId,
-                   (\(alias).ts / 30) AS bucket,
-                   MIN(\(alias).ts) AS ts,
-                   CAST(ROUND(AVG(CAST(\(alias).bpm AS REAL))) AS INTEGER) AS bpm
-            FROM hrSample \(alias)
-            WHERE EXISTS (
-                SELECT 1 FROM workout w
-                WHERE w.deviceId = \(alias).deviceId
-                  AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-            )
-            \(cutoffSQL)
-            GROUP BY \(alias).deviceId, (\(alias).ts / 30)
+            SELECT s.deviceId AS deviceId,
+                   (s.ts / 30) AS bucket,
+                   MIN(s.ts) AS ts,
+                   CAST(ROUND(AVG(CAST(s.bpm AS REAL))) AS INTEGER) AS bpm
+            FROM (
+                SELECT DISTINCT \(alias).deviceId AS deviceId, \(alias).ts AS ts, \(alias).bpm AS bpm
+                FROM workout w
+                JOIN hrSample \(alias)
+                  ON \(alias).deviceId = w.deviceId
+                 AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
+                WHERE 1 = 1
+                \(cutoffSQL)
+            ) s
+            GROUP BY s.deviceId, (s.ts / 30)
         ) b
-        JOIN hrSample h ON h.deviceId = b.deviceId AND h.ts = b.ts
+        JOIN hrSample src ON src.deviceId = b.deviceId AND src.ts = b.ts
         """
     }
 
     static func workoutPpgHeartRateSelect(alias: String, olderThan cutoffSQL: String = "") -> String {
         """
-        SELECT \(alias).deviceId AS deviceId,
-               MIN(\(alias).ts) AS ts,
-               AVG(\(alias).bpm) AS bpm,
-               AVG(\(alias).conf) AS conf
-        FROM ppgHrSample \(alias)
-        WHERE EXISTS (
-            SELECT 1 FROM workout w
-            WHERE w.deviceId = \(alias).deviceId
-              AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-        )
-        \(cutoffSQL)
-        GROUP BY \(alias).deviceId, (\(alias).ts / 30)
+        SELECT s.deviceId AS deviceId,
+               MIN(s.ts) AS ts,
+               AVG(s.bpm) AS bpm,
+               AVG(s.conf) AS conf
+        FROM (
+            SELECT DISTINCT \(alias).deviceId AS deviceId, \(alias).ts AS ts,
+                            \(alias).bpm AS bpm, \(alias).conf AS conf
+            FROM workout w
+            JOIN ppgHrSample \(alias)
+              ON \(alias).deviceId = w.deviceId
+             AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
+            WHERE 1 = 1
+            \(cutoffSQL)
+        ) s
+        GROUP BY s.deviceId, (s.ts / 30)
         """
     }
 
