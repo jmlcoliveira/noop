@@ -57,6 +57,26 @@ final class BackgroundTaskIdentityTests: XCTestCase {
             runtimeID: "com.noopapp.noop2", permitted: permitted))
     }
 
+    /// The phone's shape: AltStore appended the team id, the permitted wildcard still names the
+    /// build-time bundle id. Submitting a continued-processing task in that state aborts the app.
+    func testARewrittenBundleCannotSubmitContinuedProcessing() {
+        let permitted = ["dev.pulse.companion.noop.pulsecloudbackup.continued.*"]
+        XCTAssertNil(BackgroundTaskIdentifier.continuedProcessingTask(
+            task: "pulsecloudbackup.continued.*",
+            permitted: permitted,
+            bundleIdentifier: "dev.pulse.companion.noop.TEAMID1234"))
+    }
+
+    func testAMatchingBundleCanRegisterContinuedProcessing() {
+        let permitted = ["dev.pulse.companion.noop.pulsecloudbackup.continued.*"]
+        XCTAssertEqual(
+            BackgroundTaskIdentifier.continuedProcessingTask(
+                task: "pulsecloudbackup.continued.*",
+                permitted: permitted,
+                bundleIdentifier: "dev.pulse.companion.noop"),
+            "dev.pulse.companion.noop.pulsecloudbackup.continued.*")
+    }
+
     /// Partially rewritten lists still register what they can, so that is not the failure this names.
     func testAListWithAtLeastOneMatchingIdentifierIsNotAFault() {
         XCTAssertNil(IOSDiagnostics.backgroundTaskIdentityFault(

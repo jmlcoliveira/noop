@@ -39,12 +39,15 @@ original mode and still need their original recovery code if they had one.
 
 Automatic work is roughly daily when data has changed. It no longer requires the phone to be
 charging. It defers during active workouts, strap offloads, rescoring, Low Power Mode and serious
-thermal pressure. Locking the phone used to suspend the archive build, because that work had no
-background assertion. A backup started while Pulse is open now asks iOS to keep running it, and the
-backup screen names the step, the percentage and the size written so far. iOS can still end a very
-long build. The upload itself uses a background URLSession and can continue while the app is
-suspended, subject to iOS and network constraints. Force-quitting can cancel it. The last-success
-timestamp is the evidence that a backup completed.
+thermal pressure. The backup screen names the step, the percentage and the size written so far.
+A started backup asks iOS to keep running after the phone locks only when this install's bundle id
+matches the continued-processing identifier baked into the app. AltStore rewrites that bundle id
+and leaves the identifier behind, so the request is skipped and the backup stays in this process.
+Locking the phone can still suspend that build. Leave Pulse open for a long one. Submitting the
+request when iOS has not accepted it aborts the app, so a refused registration runs the backup in
+the foreground instead. The upload itself uses a background URLSession and can continue while the
+app is suspended, subject to iOS and network constraints. Force-quitting can cancel it. The
+last-success timestamp is the evidence that a backup completed.
 
 ## Data format and security
 

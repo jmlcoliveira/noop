@@ -146,6 +146,11 @@ final class PulseCloudBackupCoordinator: ObservableObject {
     }
 
     func appBecameActive() {
+        #if DEBUG
+        if CommandLine.arguments.contains("--backup-now") {
+            Task { await backupNow() }
+        }
+        #endif
         guard configured else { return }
         loadSession()
         refreshRestoreStatus()
@@ -191,6 +196,11 @@ final class PulseCloudBackupCoordinator: ObservableObject {
 
     func screenOpened() async {
         loadSession()
+        #if DEBUG
+        if CommandLine.arguments.contains("--backup-now") {
+            Task { await backupNow() }
+        }
+        #endif
         if account != nil && wifiOnly { monitorWiFi() }
         if account != nil && !deletionStarted { await refresh() }
         refreshRestoreStatus()
