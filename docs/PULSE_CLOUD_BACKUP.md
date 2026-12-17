@@ -64,8 +64,8 @@ last-success timestamp is the evidence that a backup completed.
 - Cloud archives use lossless compression, then a **slim profile** written as the archive is built
   (manual `.noopbak` exports stay full). The phone keeps 90 days of per-second samples. Older heart
   rate collapses to workout buckets, older RR stays inside sleep, and other aged per-second streams
-  are removed. The archive drops full-day heart rate and keeps
-  ~30 s averaged `hrSample` / `ppgHrSample` rows inside workout windows (±60 s), and keeps `rrInterval`
+  are removed.   The archive drops full-day heart rate and keeps one `hrSample` / `ppgHrSample` reading
+  every 10 seconds inside workout windows (±60 s), and keeps `rrInterval`
   only inside sleep sessions (±30 min); clear `rawBatch`, `ppgWaveformSample`, `ecgWaveformSample`
   and `v18AuxSample`; then `VACUUM`. Scores, sleep sessions, workout summaries and dense vitals
   streams (steps, gravity, skin temp, sleep state) remain. After a slim restore, day HR charts are

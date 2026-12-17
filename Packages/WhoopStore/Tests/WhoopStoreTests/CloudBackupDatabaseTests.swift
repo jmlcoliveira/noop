@@ -120,7 +120,7 @@ final class CloudBackupDatabaseTests: XCTestCase {
                     INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', ?, 72, 1)
                     """, arguments: [ts])
             }
-            // Workout HR at 1 Hz across the padded window (must collapse to ~30 s buckets).
+            // Workout HR at 1 Hz across the padded window (must thin to one reading per 10 s).
             for ts in stride(from: workoutStart - 60, through: workoutEnd + 60, by: 1) {
                 try db.execute(sql: """
                     INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', ?, 150, 1)
@@ -209,9 +209,9 @@ final class CloudBackupDatabaseTests: XCTestCase {
                     workouts, recovery, peripheral, cursor, maxGap)
         }
 
-        // Dense 1 Hz workout window (±60 s pad ≈ 1_321 samples) collapses to ~30 s density.
-        XCTAssertLessThan(snapshot.hrCount, 100)
-        XCTAssertGreaterThan(snapshot.hrCount, 20)
+        // Dense 1 Hz in the first workout window (±60 s pad, 1_320 s) keeps one reading
+        // every 10 seconds. The second workout has no heart-rate rows.
+        XCTAssertEqual(snapshot.hrCount, 133)
         XCTAssertEqual(snapshot.dayHR, 0)
         XCTAssertEqual(snapshot.ppgCount, snapshot.hrCount)
         XCTAssertEqual(snapshot.rrCount, 2)
@@ -225,8 +225,7 @@ final class CloudBackupDatabaseTests: XCTestCase {
         XCTAssertNil(snapshot.peripheral)
         XCTAssertNil(snapshot.cursor)
         if let gap = snapshot.maxGap {
-            XCTAssertGreaterThanOrEqual(gap, 25)
-            XCTAssertLessThanOrEqual(gap, 35)
+            XCTAssertEqual(gap, 10)
         }
         XCTAssertNil(DatabaseIntegrity.quickCheckFailure(atPath: copied))
     }
@@ -396,7 +395,7 @@ final class CloudBackupDatabaseTests: XCTestCase {
         }
         try CloudBackupDatabase.exportSlimSnapshot(from: source, to: exported)
         let rows = try await heartRateRows(at: exported)
-        XCTAssertEqual(rows.map { "\($0.ts):\($0.bpm)" }, ["1000:150"])
+        XCTAssertEqual(rows.map { "\($0.ts):\($0.bpm)" }, ["1000:100", "1010:200"])
     }
 
     func testExportSlimSnapshotReportsTheStepItIsOn() async throws {

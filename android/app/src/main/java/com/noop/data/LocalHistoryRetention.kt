@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Twin of Swift `LocalHistoryRetention`. Keeps 90 days of per-second samples, collapses older
- * heart rate to workout buckets, keeps older RR only inside sleep, and drops the other aged
- * per-second streams. Scores, sleep, workouts, and daily series stay.
+ * Twin of Swift `LocalHistoryRetention`. Keeps 90 days of per-second samples, keeps one older
+ * workout heart-rate reading every 10 seconds, keeps older RR only inside sleep, and drops the
+ * other aged per-second streams. Scores, sleep, workouts, and daily series stay.
  */
 object LocalHistoryRetention {
     const val HOT_WINDOW_SECONDS = 90 * 24 * 60 * 60
+    private const val SAMPLE_SECONDS = 10L
+    private const val MAX_SAMPLED_WORKOUT_SECONDS = 24L * 60L * 60L
+    private const val CHUNK_SLOTS = 900L
     private const val PREFS = "pulse.historyRetention"
     private const val LAST_AT = "lastAt"
     private const val INTERVAL_MS = 20L * 60L * 60L * 1000L
@@ -71,27 +74,15 @@ object LocalHistoryRetention {
         db.execSQL("DROP TABLE IF EXISTS hr_aged_keep")
         db.execSQL(
             """
-            CREATE TEMP TABLE hr_aged_keep AS
-            SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, src.synced AS synced
-            FROM (
-                SELECT s.deviceId AS deviceId,
-                       (s.ts / 30) AS bucket,
-                       MIN(s.ts) AS ts,
-                       CAST(ROUND(AVG(CAST(s.bpm AS REAL))) AS INTEGER) AS bpm
-                FROM (
-                    SELECT DISTINCT h.deviceId AS deviceId, h.ts AS ts, h.bpm AS bpm
-                    FROM workout w
-                    JOIN hrSample h
-                      ON h.deviceId = w.deviceId
-                     AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-                    WHERE 1 = 1
-                    AND h.ts < ?
-                ) s
-                GROUP BY s.deviceId, (s.ts / 30)
-            ) b
-            JOIN hrSample src ON src.deviceId = b.deviceId AND src.ts = b.ts
+            CREATE TEMP TABLE hr_aged_keep (
+                deviceId TEXT NOT NULL, ts INTEGER NOT NULL, bpm INTEGER NOT NULL, synced INTEGER,
+                PRIMARY KEY (deviceId, ts)
+            )
             """.trimIndent(),
-            arrayOf(cutoff),
+        )
+        sampleWorkoutSeries(
+            db, into = "hr_aged_keep", source = "hrSample",
+            insertColumns = "deviceId, ts, bpm, synced", selectValues = "h.bpm, h.synced", cutoff = cutoff,
         )
         db.execSQL("DELETE FROM hrSample WHERE ts < ?", arrayOf(cutoff))
         db.execSQL(
@@ -108,23 +99,15 @@ object LocalHistoryRetention {
         db.execSQL("DROP TABLE IF EXISTS ppg_aged_keep")
         db.execSQL(
             """
-            CREATE TEMP TABLE ppg_aged_keep AS
-            SELECT s.deviceId AS deviceId,
-                   MIN(s.ts) AS ts,
-                   AVG(s.bpm) AS bpm,
-                   AVG(s.conf) AS conf
-            FROM (
-                SELECT DISTINCT h.deviceId AS deviceId, h.ts AS ts, h.bpm AS bpm, h.conf AS conf
-                FROM workout w
-                JOIN ppgHrSample h
-                  ON h.deviceId = w.deviceId
-                 AND h.ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-                WHERE 1 = 1
-                AND h.ts < ?
-            ) s
-            GROUP BY s.deviceId, (s.ts / 30)
+            CREATE TEMP TABLE ppg_aged_keep (
+                deviceId TEXT NOT NULL, ts INTEGER NOT NULL, bpm REAL NOT NULL, conf REAL,
+                PRIMARY KEY (deviceId, ts)
+            )
             """.trimIndent(),
-            arrayOf(cutoff),
+        )
+        sampleWorkoutSeries(
+            db, into = "ppg_aged_keep", source = "ppgHrSample",
+            insertColumns = "deviceId, ts, bpm, conf", selectValues = "h.bpm, h.conf", cutoff = cutoff,
         )
         db.execSQL("DELETE FROM ppgHrSample WHERE ts < ?", arrayOf(cutoff))
         db.execSQL(
@@ -134,6 +117,58 @@ object LocalHistoryRetention {
             """.trimIndent(),
         )
         db.execSQL("DROP TABLE ppg_aged_keep")
+    }
+
+    private fun sampleWorkoutSeries(
+        db: SupportSQLiteDatabase,
+        into: String,
+        source: String,
+        insertColumns: String,
+        selectValues: String,
+        cutoff: Long,
+    ) {
+        val spans = ArrayList<Triple<String, Long, Long>>()
+        db.query(
+            """
+            SELECT deviceId, startTs, endTs FROM workout
+            WHERE deviceId IS NOT NULL AND endTs >= startTs
+              AND (endTs - startTs) <= ?
+            """.trimIndent(),
+            arrayOf(MAX_SAMPLED_WORKOUT_SECONDS),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                spans.add(Triple(cursor.getString(0), cursor.getLong(1), cursor.getLong(2)))
+            }
+        }
+        for ((deviceId, startTs, endTs) in spans) {
+            val first = ((startTs - 60) / SAMPLE_SECONDS) * SAMPLE_SECONDS
+            val last = ((endTs + 60) / SAMPLE_SECONDS) * SAMPLE_SECONDS
+            var slot = first
+            while (slot <= last) {
+                val chunkLast = minOf(last, slot + SAMPLE_SECONDS * (CHUNK_SLOTS - 1))
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO $into ($insertColumns)
+                    WITH RECURSIVE slot(ts) AS (
+                        SELECT ? AS ts
+                        UNION ALL
+                        SELECT ts + $SAMPLE_SECONDS FROM slot
+                        WHERE ts + $SAMPLE_SECONDS <= ?
+                    )
+                    SELECT ?, h.ts, $selectValues
+                    FROM slot s
+                    JOIN $source h ON h.deviceId = ? AND h.ts = (
+                        SELECT MIN(h2.ts) FROM $source h2
+                        WHERE h2.deviceId = ?
+                          AND h2.ts >= s.ts AND h2.ts < s.ts + $SAMPLE_SECONDS
+                          AND h2.ts < ?
+                    )
+                    """.trimIndent(),
+                    arrayOf(slot, chunkLast, deviceId, deviceId, deviceId, cutoff),
+                )
+                slot = chunkLast + SAMPLE_SECONDS
+            }
+        }
     }
 
     private fun tableExists(db: SupportSQLiteDatabase, name: String): Boolean {

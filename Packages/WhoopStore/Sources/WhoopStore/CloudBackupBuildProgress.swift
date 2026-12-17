@@ -68,6 +68,8 @@ public final class CloudBackupBuildTracker: @unchecked Sendable {
     private var ticks = 0
     private var path = ""
     private var lastReport = Date.distantPast
+    /// Set while a step reports real progress, such as workouts sampled so far.
+    private var pinnedIntra: Double?
 
     public init(
         onUpdate: @escaping @Sendable (CloudBackupBuildProgress) -> Void,
@@ -91,6 +93,7 @@ public final class CloudBackupBuildTracker: @unchecked Sendable {
         self.step = step
         self.path = path
         ticks = 0
+        pinnedIntra = nil
         lock.unlock()
         publish(force: true)
     }
@@ -100,6 +103,16 @@ public final class CloudBackupBuildTracker: @unchecked Sendable {
         self.path = path
         completed += 1
         ticks = 0
+        pinnedIntra = nil
+        lock.unlock()
+        publish(force: true)
+    }
+
+    /// `value` is how far through the current step the work is, from 0 to 1.
+    public func setIntraStep(_ value: Double, path: String) {
+        lock.lock()
+        self.path = path
+        pinnedIntra = min(0.9, max(0, value))
         lock.unlock()
         publish(force: true)
     }
@@ -134,7 +147,7 @@ public final class CloudBackupBuildTracker: @unchecked Sendable {
         }
         lastReport = now
         let size = Self.fileSize(path)
-        let intra = ticks == 0 ? 0 : min(0.9, 1 - exp(-Double(ticks) / 24))
+        let intra = pinnedIntra ?? (ticks == 0 ? 0 : min(0.9, 1 - exp(-Double(ticks) / 24)))
         let progress = CloudBackupBuildProgress(
             step: step, completed: completed, total: total, intraStep: intra, bytesWritten: size)
         lock.unlock()

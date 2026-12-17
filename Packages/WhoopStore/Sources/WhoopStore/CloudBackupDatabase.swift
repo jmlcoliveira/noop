@@ -45,9 +45,9 @@ public enum CloudBackupDatabase {
     /// Shrink a staged portable copy for Pulse cloud upload only.
     ///
     /// Keeps scored summaries and dense vitals; drops full-day HR outside workouts, RR outside
-    /// sleep windows, and raw/waveform blobs. Timestamps in this store are Unix seconds, so the
-    /// 30 s HR buckets use `ts / 30` (not milliseconds). Call only from the cloud snapshot prepare
-    /// path — restore continues to use `preparePortableCopy` alone so legacy full archives stay intact.
+    /// sleep windows, and raw/waveform blobs. Workout heart rate is one reading every 10 seconds
+    /// (six per minute). Call only from the cloud snapshot prepare path — restore continues to use
+    /// `preparePortableCopy` alone so legacy full archives stay intact.
     /// Build the cloud archive database by inserting the rows the slim profile keeps.
     ///
     /// The SQLite backup API would materialise a second full-size file and only then delete
@@ -127,12 +127,15 @@ public enum CloudBackupDatabase {
         try vacuumQueue.close()
     }
 
-    /// ±60 s around each workout; one averaged row per device and 30 s bucket.
+    /// ±60 s around each workout; one reading every 10 seconds.
     private static func slimWorkoutHeartRate(_ db: Database) throws {
         try db.execute(sql: """
-            CREATE TEMP TABLE hrSample_keep AS
-            \(workoutHeartRateSelect(alias: "h"))
+            CREATE TEMP TABLE hrSample_keep (
+                deviceId TEXT NOT NULL, ts INTEGER NOT NULL, bpm INTEGER NOT NULL, synced INTEGER,
+                PRIMARY KEY (deviceId, ts)
+            )
             """)
+        try sampleWorkoutHeartRate(db, into: "hrSample_keep", cutoff: nil, tracker: nil, path: "")
         try db.execute(sql: "DELETE FROM hrSample")
         try db.execute(sql: """
             INSERT INTO hrSample (deviceId, ts, bpm, synced)
@@ -141,9 +144,12 @@ public enum CloudBackupDatabase {
         try db.execute(sql: "DROP TABLE hrSample_keep")
 
         try db.execute(sql: """
-            CREATE TEMP TABLE ppgHrSample_keep AS
-            \(workoutPpgHeartRateSelect(alias: "h"))
+            CREATE TEMP TABLE ppgHrSample_keep (
+                deviceId TEXT NOT NULL, ts INTEGER NOT NULL, bpm REAL NOT NULL, conf REAL,
+                PRIMARY KEY (deviceId, ts)
+            )
             """)
+        try sampleWorkoutPpgHeartRate(db, into: "ppgHrSample_keep", cutoff: nil, tracker: nil, path: "")
         try db.execute(sql: "DELETE FROM ppgHrSample")
         try db.execute(sql: """
             INSERT INTO ppgHrSample (deviceId, ts, bpm, conf)
@@ -201,15 +207,9 @@ public enum CloudBackupDatabase {
             tracker?.begin(step, path: destinationPath)
             switch table {
             case "hrSample":
-                try db.execute(sql: """
-                    INSERT INTO \(schema).hrSample (deviceId, ts, bpm, synced)
-                    \(workoutHeartRateSelect(alias: "h"))
-                    """)
+                try sampleWorkoutHeartRate(db, into: "\(schema).hrSample", cutoff: nil, tracker: tracker, path: destinationPath)
             case "ppgHrSample":
-                try db.execute(sql: """
-                    INSERT INTO \(schema).ppgHrSample (deviceId, ts, bpm, conf)
-                    \(workoutPpgHeartRateSelect(alias: "h"))
-                    """)
+                try sampleWorkoutPpgHeartRate(db, into: "\(schema).ppgHrSample", cutoff: nil, tracker: tracker, path: destinationPath)
             case "rrInterval":
                 // Drive from the few sleep sessions. A filter over every RR row does not use
                 // the (deviceId, ts) key and stalls the backup on a full history.
@@ -231,52 +231,79 @@ public enum CloudBackupDatabase {
         }
     }
 
-    /// 30-second workout buckets. The scan starts at `workout` and range-reads `hrSample`
-    /// through its (deviceId, ts) primary key. Filtering from the heart-rate table instead
-    /// reads every stored second, which is what left a backup sitting on this step.
-    /// `DISTINCT` keeps a sample covered by two workouts from being averaged twice.
-    /// `cutoffSQL` is an optional `AND <alias>.ts < ?` fragment; the caller binds the value.
-    static func workoutHeartRateSelect(alias: String, olderThan cutoffSQL: String = "") -> String {
-        """
-        SELECT b.deviceId AS deviceId, b.ts AS ts, b.bpm AS bpm, src.synced AS synced
-        FROM (
-            SELECT s.deviceId AS deviceId,
-                   (s.ts / 30) AS bucket,
-                   MIN(s.ts) AS ts,
-                   CAST(ROUND(AVG(CAST(s.bpm AS REAL))) AS INTEGER) AS bpm
-            FROM (
-                SELECT DISTINCT \(alias).deviceId AS deviceId, \(alias).ts AS ts, \(alias).bpm AS bpm
-                FROM workout w
-                JOIN hrSample \(alias)
-                  ON \(alias).deviceId = w.deviceId
-                 AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-                WHERE 1 = 1
-                \(cutoffSQL)
-            ) s
-            GROUP BY s.deviceId, (s.ts / 30)
-        ) b
-        JOIN hrSample src ON src.deviceId = b.deviceId AND src.ts = b.ts
-        """
+    /// One heart-rate reading every 10 seconds inside each workout, widened by 60 seconds.
+    /// Each slot is a primary-key seek for the first sample in that 10-second bin, so the copy
+    /// does not read the other seconds. A workout longer than a day is limited to its first day.
+    static let workoutSampleSeconds = 10
+    static let maxSampledWorkoutSeconds = 24 * 60 * 60
+
+    static func sampleWorkoutHeartRate(
+        _ db: Database, into table: String, cutoff: Int?,
+        tracker: CloudBackupBuildTracker?, path: String
+    ) throws {
+        try sampleWorkoutSeries(
+            db, into: table, source: "hrSample",
+            insertColumns: "deviceId, ts, bpm, synced",
+            selectValues: "h.bpm, h.synced",
+            cutoff: cutoff, tracker: tracker, path: path)
     }
 
-    static func workoutPpgHeartRateSelect(alias: String, olderThan cutoffSQL: String = "") -> String {
-        """
-        SELECT s.deviceId AS deviceId,
-               MIN(s.ts) AS ts,
-               AVG(s.bpm) AS bpm,
-               AVG(s.conf) AS conf
-        FROM (
-            SELECT DISTINCT \(alias).deviceId AS deviceId, \(alias).ts AS ts,
-                            \(alias).bpm AS bpm, \(alias).conf AS conf
-            FROM workout w
-            JOIN ppgHrSample \(alias)
-              ON \(alias).deviceId = w.deviceId
-             AND \(alias).ts BETWEEN (w.startTs - 60) AND (w.endTs + 60)
-            WHERE 1 = 1
-            \(cutoffSQL)
-        ) s
-        GROUP BY s.deviceId, (s.ts / 30)
-        """
+    static func sampleWorkoutPpgHeartRate(
+        _ db: Database, into table: String, cutoff: Int?,
+        tracker: CloudBackupBuildTracker?, path: String
+    ) throws {
+        try sampleWorkoutSeries(
+            db, into: table, source: "ppgHrSample",
+            insertColumns: "deviceId, ts, bpm, conf",
+            selectValues: "h.bpm, h.conf",
+            cutoff: cutoff, tracker: tracker, path: path)
+    }
+
+    private static let sampleChunkSlots = 900
+
+    private static func sampleWorkoutSeries(
+        _ db: Database, into table: String, source: String,
+        insertColumns: String, selectValues: String,
+        cutoff: Int?, tracker: CloudBackupBuildTracker?, path: String
+    ) throws {
+        let spans = try Row.fetchAll(db, sql: """
+            SELECT deviceId, startTs, endTs FROM main.workout
+            WHERE deviceId IS NOT NULL AND endTs >= startTs
+              AND (endTs - startTs) <= ?
+            """, arguments: [maxSampledWorkoutSeconds])
+        let limit = cutoff ?? Int.max
+        guard !spans.isEmpty else { return }
+        for (index, span) in spans.enumerated() {
+            if tracker?.isCancelled() == true { throw CancellationError() }
+            let deviceId: String = span["deviceId"]
+            let startTs: Int = span["startTs"]
+            let endTs: Int = span["endTs"]
+            let first = ((startTs - 60) / workoutSampleSeconds) * workoutSampleSeconds
+            let last = ((endTs + 60) / workoutSampleSeconds) * workoutSampleSeconds
+            var slot = first
+            while slot <= last {
+                let chunkLast = min(last, slot + workoutSampleSeconds * (sampleChunkSlots - 1))
+                try db.execute(sql: """
+                    INSERT OR IGNORE INTO \(table) (\(insertColumns))
+                    WITH RECURSIVE slot(ts) AS (
+                        SELECT ? AS ts
+                        UNION ALL
+                        SELECT ts + \(workoutSampleSeconds) FROM slot
+                        WHERE ts + \(workoutSampleSeconds) <= ?
+                    )
+                    SELECT ?, h.ts, \(selectValues)
+                    FROM slot s
+                    JOIN main.\(source) h ON h.deviceId = ? AND h.ts = (
+                        SELECT MIN(h2.ts) FROM main.\(source) h2
+                        WHERE h2.deviceId = ?
+                          AND h2.ts >= s.ts AND h2.ts < s.ts + \(workoutSampleSeconds)
+                          AND h2.ts < ?
+                    )
+                    """, arguments: [slot, chunkLast, deviceId, deviceId, deviceId, limit])
+                slot = chunkLast + workoutSampleSeconds
+            }
+            tracker?.setIntraStep(Double(index + 1) / Double(spans.count), path: path)
+        }
     }
 
     static func sleepWindowPredicate(table: String) -> String {

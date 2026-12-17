@@ -4,8 +4,8 @@ import GRDB
 /// On-device retention for the unbounded per-second streams.
 ///
 /// The most recent `hotWindowSeconds` stay at full resolution so a day can still be
-/// recomputed and charted. Older heart rate collapses to the same 30-second workout
-/// buckets the cloud archive keeps, older RR stays only inside sleep, and the other
+/// recomputed and charted. Older heart rate keeps one reading every 10 seconds inside
+/// workouts, the same sample the cloud archive stores, older RR stays only inside sleep, and the other
 /// per-second streams are dropped. Scores, sleep sessions, workouts, and daily series
 /// are left untouched. Blob tables keep their own row caps.
 public enum LocalHistoryRetention {
@@ -35,9 +35,12 @@ public enum LocalHistoryRetention {
     private static func slimAgedHeartRate(_ db: Database, cutoff: Int) throws {
         guard try tableExists("hrSample", db: db) else { return }
         try db.execute(sql: """
-            CREATE TEMP TABLE hr_aged_keep AS
-            \(CloudBackupDatabase.workoutHeartRateSelect(alias: "h", olderThan: "AND h.ts < ?"))
-            """, arguments: [cutoff])
+            CREATE TEMP TABLE hr_aged_keep (
+                deviceId TEXT NOT NULL, ts INTEGER NOT NULL, bpm INTEGER NOT NULL, synced INTEGER,
+                PRIMARY KEY (deviceId, ts)
+            )
+            """)
+        try CloudBackupDatabase.sampleWorkoutHeartRate(db, into: "hr_aged_keep", cutoff: cutoff, tracker: nil, path: "")
         try db.execute(sql: "DELETE FROM hrSample WHERE ts < ?", arguments: [cutoff])
         try db.execute(sql: """
             INSERT INTO hrSample (deviceId, ts, bpm, synced)
@@ -49,9 +52,12 @@ public enum LocalHistoryRetention {
     private static func slimAgedPpgHeartRate(_ db: Database, cutoff: Int) throws {
         guard try tableExists("ppgHrSample", db: db) else { return }
         try db.execute(sql: """
-            CREATE TEMP TABLE ppg_aged_keep AS
-            \(CloudBackupDatabase.workoutPpgHeartRateSelect(alias: "h", olderThan: "AND h.ts < ?"))
-            """, arguments: [cutoff])
+            CREATE TEMP TABLE ppg_aged_keep (
+                deviceId TEXT NOT NULL, ts INTEGER NOT NULL, bpm REAL NOT NULL, conf REAL,
+                PRIMARY KEY (deviceId, ts)
+            )
+            """)
+        try CloudBackupDatabase.sampleWorkoutPpgHeartRate(db, into: "ppg_aged_keep", cutoff: cutoff, tracker: nil, path: "")
         try db.execute(sql: "DELETE FROM ppgHrSample WHERE ts < ?", arguments: [cutoff])
         try db.execute(sql: """
             INSERT INTO ppgHrSample (deviceId, ts, bpm, conf)
