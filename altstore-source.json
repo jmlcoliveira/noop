@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.3.6",
+          "buildVersion": "453",
+          "date": "2026-12-17",
+          "localizedDescription": "Pulse 12.3.6. Unsigned iPhone build for AltStore.\n\nWorkout heart rate in a cloud backup is now one reading every 10 seconds, six per minute. 12.3.5 still read every second inside each workout, which is why that step took so long.\n\nLeave Pulse open until the backup finishes. This update does not restore Apple Health.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.6/Pulse-ios-unsigned-v12.3.6.ipa",
+          "size": 22336349,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.5",
           "buildVersion": "452",
           "date": "2026-12-17",
@@ -154,12 +163,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.3.5",
-      "buildVersion": "452",
+      "version": "12.3.6",
+      "buildVersion": "453",
       "versionDate": "2026-12-17",
-      "versionDescription": "Pulse 12.3.5. Unsigned iPhone build for AltStore.\n\nBack up now no longer scans every stored heart-rate second. That scan is why 12.3.4 sat on \"Copying workout heart rate\" and then failed. This build reads heart rate from each workout instead.\n\nLeave Pulse open until the backup finishes. Locking the phone can still pause it on an AltStore install. The last successful backup before this fix was 11 December.\n\nThis update does not restore Apple Health.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.5/Pulse-ios-unsigned-v12.3.5.ipa",
-      "size": 22331083,
+      "versionDescription": "Pulse 12.3.6. Unsigned iPhone build for AltStore.\n\nWorkout heart rate in a cloud backup is now one reading every 10 seconds, six per minute. 12.3.5 still read every second inside each workout, which is why that step took so long.\n\nLeave Pulse open until the backup finishes. This update does not restore Apple Health.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.6/Pulse-ios-unsigned-v12.3.6.ipa",
+      "size": 22336349,
       "minOSVersion": "17.0"
     }
   ]
