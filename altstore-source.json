@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.3.4",
+          "buildVersion": "451",
+          "date": "2026-12-17",
+          "localizedDescription": "Pulse 12.3.4. Unsigned iPhone build for AltStore.\n\nBack up now no longer crashes. 12.3.3 submitted a background task that iOS had not registered, and iOS aborted the app. This build runs the backup in the foreground when AltStore's rewritten bundle id cannot register that task.\n\nLeave Pulse open while a long backup runs. Locking the phone can still suspend it on an AltStore install. The backup screen shows the step, the percentage, and the size.\n\nThis update does not restore Apple Health.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.4/Pulse-ios-unsigned-v12.3.4.ipa",
+          "size": 22329777,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.3",
           "buildVersion": "450",
           "date": "2026-12-17",
@@ -136,12 +145,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.3.3",
-      "buildVersion": "450",
+      "version": "12.3.4",
+      "buildVersion": "451",
       "versionDate": "2026-12-17",
-      "versionDescription": "Pulse 12.3.3. Unsigned iPhone build for AltStore Classic.\n\n- A backup started while Pulse is open keeps running after the phone locks, and the Lock Screen shows its progress.\n- The backup screen names the step, the percentage, and the size written so far.\n\nThe IPA still requests Apple Health. On a free Apple ID, AltStore keeps Health only when the existing App ID already has that capability.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.3/Pulse-ios-unsigned-v12.3.3.ipa",
-      "size": 22331050,
+      "versionDescription": "Pulse 12.3.4. Unsigned iPhone build for AltStore.\n\nBack up now no longer crashes. 12.3.3 submitted a background task that iOS had not registered, and iOS aborted the app. This build runs the backup in the foreground when AltStore's rewritten bundle id cannot register that task.\n\nLeave Pulse open while a long backup runs. Locking the phone can still suspend it on an AltStore install. The backup screen shows the step, the percentage, and the size.\n\nThis update does not restore Apple Health.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.4/Pulse-ios-unsigned-v12.3.4.ipa",
+      "size": 22329777,
       "minOSVersion": "17.0"
     }
   ]
