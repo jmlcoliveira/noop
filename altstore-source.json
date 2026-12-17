@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.3.2",
+          "buildVersion": "449",
+          "date": "2026-12-17",
+          "localizedDescription": "Pulse 12.3.2. Unsigned iPhone build for AltStore Classic.\n\n- Keep 90 days of per-second samples on the phone. Older heart rate collapses to workout buckets, older RR stays inside sleep, and other aged per-second streams are removed.\n- Cloud backup writes only the rows it keeps, instead of copying the full database first.\n\nThe IPA still requests Apple Health. On a free Apple ID, AltStore keeps Health only when the existing App ID already has that capability.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.2/Pulse-ios-unsigned-v12.3.2.ipa",
+          "size": 22303097,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.1",
           "buildVersion": "448",
           "date": "2026-12-17",
@@ -118,12 +127,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.3.1",
-      "buildVersion": "448",
+      "version": "12.3.2",
+      "buildVersion": "449",
       "versionDate": "2026-12-17",
-      "versionDescription": "Pulse 12.3.1. Unsigned iPhone build so AltStore Classic can install a fresh signature over the current app.\n\nThe IPA still requests Apple Health. On a free Apple ID, AltStore keeps Health only when the existing App ID already has that capability.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.1/Pulse-ios-unsigned-v12.3.1.ipa",
-      "size": 22294737,
+      "versionDescription": "Pulse 12.3.2. Unsigned iPhone build for AltStore Classic.\n\n- Keep 90 days of per-second samples on the phone. Older heart rate collapses to workout buckets, older RR stays inside sleep, and other aged per-second streams are removed.\n- Cloud backup writes only the rows it keeps, instead of copying the full database first.\n\nThe IPA still requests Apple Health. On a free Apple ID, AltStore keeps Health only when the existing App ID already has that capability.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.2/Pulse-ios-unsigned-v12.3.2.ipa",
+      "size": 22303097,
       "minOSVersion": "17.0"
     }
   ]
