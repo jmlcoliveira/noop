@@ -39,10 +39,12 @@ original mode and still need their original recovery code if they had one.
 
 Automatic work is roughly daily when data has changed. It no longer requires the phone to be
 charging. It defers during active workouts, strap offloads, rescoring, Low Power Mode and serious
-thermal pressure. iOS controls background execution; the last-success timestamp is the evidence that
-a backup completed. Compression and any client encryption run away from the main actor. File-backed
-background URLSession transfers can continue while the app is suspended, subject to iOS/network
-constraints. Force-quitting can cancel background transfers.
+thermal pressure. Locking the phone used to suspend the archive build, because that work had no
+background assertion. A backup started while Pulse is open now asks iOS to keep running it, and the
+backup screen names the step, the percentage and the size written so far. iOS can still end a very
+long build. The upload itself uses a background URLSession and can continue while the app is
+suspended, subject to iOS and network constraints. Force-quitting can cancel it. The last-success
+timestamp is the evidence that a backup completed.
 
 ## Data format and security
 

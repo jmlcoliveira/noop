@@ -1,31 +1,58 @@
+import BackgroundTasks
 import CryptoKit
 import Foundation
 import Network
 import SwiftUI
 import UIKit
+import WhoopStore
 
 @MainActor
 final class PulseCloudBackupCoordinator: ObservableObject {
     static let shared = PulseCloudBackupCoordinator()
     static var localWorkInProgress: () -> Bool = { false }
 
+    struct PrepareStatus: Equatable {
+        var headline: String
+        var fraction: Double
+        var bytesWritten: Int64
+
+        var percent: Int { Int((min(1, max(0, fraction)) * 100).rounded(.down)) }
+    }
+
     enum Activity: Equatable {
         case account
         case checking
-        case preparing
+        case preparing(PrepareStatus)
         case uploading(Int?)
         case downloading
         case deleting
 
-        var title: LocalizedStringKey {
+        var headline: String {
             switch self {
-            case .account: "Updating account…"
-            case .checking: "Checking backups…"
-            case .preparing: "Preparing backup…"
-            case .uploading(nil): "Waiting to upload…"
-            case .uploading: "Uploading backup…"
-            case .downloading: "Downloading and verifying backup…"
-            case .deleting: "Deleting cloud data…"
+            case .account: String(localized: "Updating account…")
+            case .checking: String(localized: "Checking backups…")
+            case .preparing(let status): status.headline
+            case .uploading(nil): String(localized: "Waiting to upload…")
+            case .uploading: String(localized: "Uploading backup…")
+            case .downloading: String(localized: "Downloading and verifying backup…")
+            case .deleting: String(localized: "Deleting cloud data…")
+            }
+        }
+
+        /// 0...1 when this activity has a real amount of work, so the screen can show a bar.
+        var progressFraction: Double? {
+            switch self {
+            case .preparing(let status): return status.fraction
+            case .uploading(let percent?): return Double(percent) / 100
+            default: return nil
+            }
+        }
+
+        var progressPercent: Int? {
+            switch self {
+            case .preparing(let status): return status.percent
+            case .uploading(let percent?): return percent
+            default: return nil
             }
         }
     }
@@ -104,6 +131,9 @@ final class PulseCloudBackupCoordinator: ObservableObject {
     private var sessionLoaded = false
     private var partProgress: [Int: Double] = [:]
     private var failedUploadID: String?
+    private var backupClaimed = false
+    private var backgroundEndedBackup = false
+    private var continuedTaskBox: AnyObject?
 
     private init() {
         installationID = defaults.string(forKey: Self.installationIDKey)
@@ -140,15 +170,23 @@ final class PulseCloudBackupCoordinator: ObservableObject {
         PulseCloudBackupScheduler.schedule(after: max(preferences.nextAttempt ?? fallback, fallback))
     }
 
-    func runAutomaticBackupIfDue() async {
+    func runAutomaticBackupIfDue(survivesLock: Bool = true) async {
         loadSession()
-        guard shouldRunAutomatically, activity == nil,
+        guard shouldRunAutomatically, activity == nil, !backupClaimed,
               preferences.nextAttempt.map({ $0 <= Date() }) ?? true else {
             updateBackgroundSchedule()
             return
         }
-        await withActivity(.checking, reportRetry: true) { try await self.performBackup(force: false) }
-        updateBackgroundSchedule()
+        if survivesLock {
+            backupClaimed = true
+            activity = .checking
+            errorMessage = nil
+            message = nil
+            if await PulseCloudBackupScheduler.submitUserContinuation(force: false) { return }
+            await performUserBackup(force: false, claimed: true)
+            return
+        }
+        await performUserBackup(force: false)
     }
 
     func screenOpened() async {
@@ -348,8 +386,88 @@ final class PulseCloudBackupCoordinator: ObservableObject {
     }
 
     func backupNow() async {
-        await withActivity(.checking, reportRetry: true) { try await self.performBackup(force: true) }
+        guard activity == nil, !backupClaimed else { return }
+        backupClaimed = true
+        activity = .checking
+        errorMessage = nil
+        message = nil
+        if await PulseCloudBackupScheduler.submitUserContinuation(force: true) { return }
+        await performUserBackup(force: true, claimed: true)
+    }
+
+    /// Runs the backup on this process. A started backup also takes a background assertion so a
+    /// brief lock does not suspend it immediately. On iOS 26 and later, Back up now prefers a
+    /// continued-processing task, which is what keeps the work alive after the phone locks.
+    func performUserBackup(force: Bool, claimed: Bool = false) async -> Bool {
+        if !claimed {
+            guard activity == nil, !backupClaimed else { return false }
+        }
+        backupClaimed = true
+        let assertion = PulseCloudBackgroundAssertion()
+        assertion.begin()
+        defer { assertion.end() }
+        let ok = await withActivity(.checking, reportRetry: true, alreadyActive: true) {
+            try await self.performBackup(force: force)
+        }
+        backupClaimed = false
         updateBackgroundSchedule()
+        return ok
+    }
+
+    @available(iOS 26, *)
+    func attachContinuedTask(_ task: BGContinuedProcessingTask?) {
+        continuedTaskBox = task
+    }
+
+    func noteBackgroundExpired() {
+        guard backupClaimed else { return }
+        backgroundEndedBackup = true
+    }
+
+    func uploadByteCount(for percent: Int) -> Int64? {
+        guard let size = preferences.pending?.size else { return nil }
+        return Int64((Double(size) * Double(percent) / 100).rounded())
+    }
+
+    func prepareByteCount() -> Int64? {
+        if case .preparing(let status) = activity { return status.bytesWritten }
+        return nil
+    }
+
+    private func applyBuildProgress(_ update: CloudBackupBuildProgress) {
+        guard backupClaimed || activity != nil else { return }
+        let status = PrepareStatus(
+            headline: Self.headline(for: update.step),
+            fraction: update.fraction,
+            bytesWritten: update.bytesWritten)
+        activity = .preparing(status)
+        publishContinued(status)
+    }
+
+    private func publishContinued(_ status: PrepareStatus) {
+        guard #available(iOS 26, *), let task = continuedTaskBox as? BGContinuedProcessingTask else { return }
+        task.progress.totalUnitCount = 1000
+        task.progress.completedUnitCount = Int64((status.fraction * 1000).rounded())
+        let size = status.bytesWritten > 0
+            ? ByteCountFormatter.string(fromByteCount: status.bytesWritten, countStyle: .file) : ""
+        let subtitle = size.isEmpty ? "\(status.percent)%" : "\(status.percent)% · \(size)"
+        task.updateTitle(status.headline, subtitle: subtitle)
+    }
+
+    private static func headline(for step: CloudBackupBuildStep) -> String {
+        switch step {
+        case .opening: String(localized: "Opening your Pulse history")
+        case .heartRate: String(localized: "Copying workout heart rate")
+        case .estimatedHeartRate: String(localized: "Copying estimated heart rate")
+        case .sleepIntervals: String(localized: "Copying sleep heart-rate intervals")
+        case .scores: String(localized: "Copying scores and sessions")
+        case .measurements: String(localized: "Copying measurements")
+        case .history: String(localized: "Copying other history")
+        case .checking: String(localized: "Checking the backup")
+        case .packing: String(localized: "Packing the backup")
+        case .compressing: String(localized: "Compressing the backup")
+        case .finishing: String(localized: "Finishing the backup")
+        }
     }
 
     func cancelUpload() async {
@@ -541,9 +659,9 @@ final class PulseCloudBackupCoordinator: ObservableObject {
     @discardableResult
     private func withActivity(
         _ operation: Activity, reportRetry: Bool = false, stopsUpload: Bool = false,
-        run: () async throws -> Void
+        alreadyActive: Bool = false, run: () async throws -> Void
     ) async -> Bool {
-        guard activity == nil || (stopsUpload && canCancelUpload) else { return false }
+        guard activity == nil || alreadyActive || (stopsUpload && canCancelUpload) else { return false }
         activity = operation
         errorMessage = nil
         message = nil
@@ -552,6 +670,10 @@ final class PulseCloudBackupCoordinator: ObservableObject {
             try await run()
             return true
         } catch is CancellationError {
+            if backgroundEndedBackup {
+                backgroundEndedBackup = false
+                errorMessage = String(localized: "iOS stopped the backup before it finished. Start it again.")
+            }
             return false
         } catch {
             recordFailure(error, retry: reportRetry)
@@ -607,14 +729,21 @@ final class PulseCloudBackupCoordinator: ObservableObject {
         } else {
             key = nil
         }
-        activity = .preparing
         let priorFingerprint = preferences.fingerprint
         let maxBytes = current.maxBackupBytes
+        let cancel = CloudBackupCancelFlag()
         let preparation = Task.detached(priority: .utility) { () throws -> PulseCloudPendingUpload? in
             let directory = try CloudBackupFiles.makeWorkingDirectory()
             defer { try? FileManager.default.removeItem(at: directory) }
             guard let prepared = try CloudBackupSnapshot.prepareIfChanged(
-                in: directory, using: key, protection: protection, previousFingerprint: force ? nil : priorFingerprint
+                in: directory, using: key, protection: protection,
+                previousFingerprint: force ? nil : priorFingerprint,
+                progress: { update in
+                    Task { @MainActor in
+                        PulseCloudBackupCoordinator.shared.applyBuildProgress(update)
+                    }
+                },
+                isCancelled: { cancel.isCancelled }
             ) else { return nil }
             guard prepared.byteCount > 0, prepared.byteCount <= maxBytes else { throw PulseCloudAPIError.tooLarge }
             var pending = PulseCloudPendingUpload(
@@ -625,6 +754,7 @@ final class PulseCloudBackupCoordinator: ObservableObject {
             return pending
         }
         let pending = try await withTaskCancellationHandler(operation: { try await preparation.value }, onCancel: {
+            cancel.cancel()
             preparation.cancel()
         })
         if Task.isCancelled {
@@ -1089,5 +1219,48 @@ final class PulseCloudBackupCoordinator: ObservableObject {
             case .thermalLimit: String(localized: "Wait for your iPhone to cool down before backing up.")
             }
         }
+    }
+}
+
+/// Shared by the archive build and the task that is awaiting it. The SQLite progress handler
+/// runs off the task, so cancellation has to be a flag the handler can see.
+private final class CloudBackupCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func cancel() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+/// Keeps a backup that is already running from being suspended the moment the phone locks.
+/// The expiration handler only ends the assertion. Ending it does not throw away the partial archive;
+/// a continued-processing task is what covers a long build after the screen turns off.
+@MainActor
+private final class PulseCloudBackgroundAssertion {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    func begin() {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "pulse.cloud.backup") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+        let previous = id
+        id = task
+        if previous != .invalid { UIApplication.shared.endBackgroundTask(previous) }
+    }
+
+    func end() {
+        let task = id
+        id = .invalid
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
     }
 }

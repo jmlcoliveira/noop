@@ -81,7 +81,9 @@ enum CloudBackupSnapshot {
 
     static func prepareIfChanged(in directory: URL, using recoveryKey: CloudBackupRecoveryKey?,
                                  protection: CloudBackupProtection = .recoveryKey,
-                                 previousFingerprint: String?) throws -> Prepared? {
+                                 previousFingerprint: String?,
+                                 progress: (@Sendable (CloudBackupBuildProgress) -> Void)? = nil,
+                                 isCancelled: (@Sendable () -> Bool)? = nil) throws -> Prepared? {
         guard !hasPendingRestore else { throw Failure.restorePending }
         guard !protection.requiresRecoveryKey || recoveryKey != nil else {
             throw CloudBackupPayload.Failure.recoveryKeyRequired
@@ -97,9 +99,18 @@ enum CloudBackupSnapshot {
         defer {
             for url in [database, archive, compressed] { try? fm.removeItem(at: url) }
         }
+        let tracker: CloudBackupBuildTracker?
+        if progress != nil || isCancelled != nil {
+            tracker = CloudBackupBuildTracker(onUpdate: progress ?? { _ in }, isCancelled: isCancelled ?? { false })
+        } else {
+            tracker = nil
+        }
         // Insert kept rows into a new file. A full SQLite backup would hold a second copy of
-        // the live database until slim and VACUUM finished.
-        try CloudBackupDatabase.exportSlimSnapshot(from: sourcePath, to: database.path)
+        // the live database until slim and VACUUM finished. The four tail steps keep the
+        // progress total from reaching 100% before packing, compression and sealing.
+        try CloudBackupDatabase.exportSlimSnapshot(from: sourcePath, to: database.path, tracker: tracker, tailSteps: 4)
+        if tracker?.isCancelled() == true { throw CancellationError() }
+        tracker?.begin(.checking, path: database.path)
         _ = try CloudBackupDatabase.preparePortableCopy(at: database.path)
 
         let settings = DataBackup.currentSettingsJSON()
@@ -109,14 +120,21 @@ enum CloudBackupSnapshot {
         let preferencesHash = CloudBackupEncryption.hex(SHA256.hash(data: preferences))
         let identity = databaseHash + settingsHash + preferencesHash + protection.rawValue
         let fingerprint = CloudBackupEncryption.hex(SHA256.hash(data: Data(identity.utf8)))
+        tracker?.finish(path: database.path)
         guard fingerprint != previousFingerprint else { return nil }
 
+        tracker?.begin(.packing, path: archive.path)
         try DataBackup.writeCloudArchive(database: database, settingsJSON: settings,
                                         preferencesJSON: preferences, to: archive)
         try fm.removeItem(at: database)
+        tracker?.finish(path: archive.path)
+        tracker?.begin(.compressing, path: compressed.path)
         try CloudBackupCompression.compress(archive, to: compressed)
         try fm.removeItem(at: archive)
+        tracker?.finish(path: compressed.path)
+        tracker?.begin(.finishing, path: payload.path)
         let stored = try CloudBackupPayload.prepare(compressed, to: payload, protection: protection, using: recoveryKey)
+        tracker?.finish(path: payload.path)
         return Prepared(fileURL: payload, byteCount: stored.byteCount, sha256: stored.sha256, fingerprint: fingerprint)
     }
 

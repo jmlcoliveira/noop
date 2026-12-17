@@ -54,7 +54,10 @@ public enum CloudBackupDatabase {
     /// most of it. This writes the kept rows into a new database, so peak extra space is the
     /// archive itself. The live store is not modified. `preparePortableCopy` still has to run
     /// on the result to clear pairing identifiers and cursors.
-    public static func exportSlimSnapshot(from sourcePath: String, to destinationPath: String) throws {
+    public static func exportSlimSnapshot(
+        from sourcePath: String, to destinationPath: String,
+        tracker: CloudBackupBuildTracker? = nil, tailSteps: Int = 0
+    ) throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: destinationPath) {
             try fm.removeItem(atPath: destinationPath)
@@ -64,6 +67,9 @@ public enum CloudBackupDatabase {
         }
         let destination = try DatabaseQueue(path: destinationPath)
         try WhoopStore.makeMigrator().migrate(destination)
+        let destinationTables = try destination.read { db in
+            try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'"))
+        }
         try destination.close()
 
         var config = Configuration()
@@ -72,15 +78,29 @@ public enum CloudBackupDatabase {
             try db.execute(sql: "PRAGMA foreign_keys = OFF")
         }
         let source = try DatabaseQueue(path: sourcePath, configuration: config)
+        let planned = try source.read { db -> [String] in
+            let tables = try String.fetchAll(db, sql: """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations'
+                ORDER BY name
+                """)
+            return tables.filter { destinationTables.contains($0) && CloudBackupBuildStep.copying($0) != nil }
+        }
+        tracker?.prepare(copySteps: planned.count, tailSteps: tailSteps)
+        tracker?.begin(.opening, path: destinationPath)
+        tracker?.finish(path: destinationPath)
         try source.writeWithoutTransaction { db in
+            tracker?.install(on: db)
+            defer { tracker?.uninstall(from: db) }
             try db.execute(sql: "ATTACH DATABASE ? AS snap", arguments: [destinationPath])
             do {
                 try db.execute(sql: "BEGIN IMMEDIATE")
-                try copyKeptRows(into: "snap", db: db)
+                try copyKeptRows(planned, into: "snap", db: db, tracker: tracker, destinationPath: destinationPath)
                 try db.execute(sql: "COMMIT")
             } catch {
                 try? db.execute(sql: "ROLLBACK")
                 try? db.execute(sql: "DETACH DATABASE snap")
+                if tracker?.isCancelled() == true { throw CancellationError() }
                 throw error
             }
             try db.execute(sql: "DETACH DATABASE snap")
@@ -192,19 +212,20 @@ public enum CloudBackupDatabase {
         "stepSample", "sleepStateSample", "event", "battery",
     ]
 
-    private static func copyKeptRows(into schema: String, db: Database) throws {
-        let tables = try String.fetchAll(db, sql: """
-            SELECT name FROM main.sqlite_master
-            WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations'
-            ORDER BY name
-            """)
-        let destinationTables = Set(try String.fetchAll(db, sql: """
+    private static func copyKeptRows(
+        _ planned: [String], into schema: String, db: Database, tracker: CloudBackupBuildTracker?,
+        destinationPath: String
+    ) throws {
+        let destinationTables = try String.fetchAll(db, sql: """
             SELECT name FROM \(schema).sqlite_master WHERE type = 'table'
-            """))
+            """)
         for table in destinationTables where table != "grdb_migrations" && !table.hasPrefix("sqlite_") {
             try db.execute(sql: "DELETE FROM \(schema).\(quote(table))")
         }
-        for table in tables where destinationTables.contains(table) {
+        for table in planned {
+            if tracker?.isCancelled() == true { throw CancellationError() }
+            guard let step = CloudBackupBuildStep.copying(table) else { continue }
+            tracker?.begin(step, path: destinationPath)
             switch table {
             case "hrSample":
                 try db.execute(sql: """
@@ -222,14 +243,13 @@ public enum CloudBackupDatabase {
                     SELECT * FROM main.rrInterval
                     WHERE \(sleepWindowPredicate(table: "rrInterval"))
                     """)
-            case let name where heavyBlobTables.contains(name):
-                break
             default:
                 try db.execute(sql: """
                     INSERT INTO \(schema).\(quote(table))
                     SELECT * FROM main.\(quote(table))
                     """)
             }
+            tracker?.finish(path: destinationPath)
         }
     }
 

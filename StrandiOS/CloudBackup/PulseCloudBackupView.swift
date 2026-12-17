@@ -342,13 +342,24 @@ struct PulseCloudBackupView: View {
     private func activityCard(_ activity: PulseCloudBackupCoordinator.Activity) -> some View {
         StrandCard(padding: 18) {
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                if case .uploading(let percent?) = activity {
-                    ProgressView(value: Double(percent), total: 100) { Text(activity.title) }
-                        .tint(StrandPalette.accent)
+                if let fraction = activity.progressFraction, let percent = activity.progressPercent {
+                    ProgressView(value: fraction) {
+                        Text(activity.headline).font(StrandFont.subhead)
+                    }
+                    .tint(StrandPalette.accent)
+                    HStack(spacing: NoopMetrics.space2) {
+                        Text("\(percent)%")
+                        if let bytes = byteCount(for: activity, percent: percent) {
+                            Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                        }
+                    }
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .monospacedDigit()
                 } else {
                     HStack(spacing: NoopMetrics.space3) {
                         ProgressView().tint(StrandPalette.accent)
-                        Text(activity.title).font(StrandFont.subhead)
+                        Text(activity.headline).font(StrandFont.subhead)
                     }
                 }
                 if cloud.canCancelUpload {
@@ -356,6 +367,17 @@ struct PulseCloudBackupView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func byteCount(for activity: PulseCloudBackupCoordinator.Activity, percent: Int) -> Int64? {
+        switch activity {
+        case .preparing(let status):
+            return status.bytesWritten > 0 ? status.bytesWritten : nil
+        case .uploading:
+            return cloud.uploadByteCount(for: percent)
+        default:
+            return nil
         }
     }
 
@@ -649,7 +671,7 @@ private struct PulseCloudSheetStatus: View {
 
     var body: some View {
         if let activity = cloud.activity {
-            ProgressView(activity.title).tint(StrandPalette.accent)
+            ProgressView(activity.headline).tint(StrandPalette.accent)
         }
         if let error = cloud.errorMessage {
             Text(error).foregroundStyle(StrandPalette.statusWarning)

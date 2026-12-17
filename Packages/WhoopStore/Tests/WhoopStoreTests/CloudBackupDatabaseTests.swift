@@ -374,6 +374,41 @@ final class CloudBackupDatabaseTests: XCTestCase {
         XCTAssertEqual(rows.recovery, 50)
     }
 
+    func testExportSlimSnapshotReportsTheStepItIsOn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("source.sqlite").path
+        let exported = directory.appendingPathComponent("export.sqlite").path
+        let store = try await WhoopStore(path: source)
+        try await store.registryWriter.write { db in
+            try db.execute(sql: """
+                INSERT INTO workout (deviceId, startTs, endTs, sport, source)
+                VALUES ('my-whoop', 1000, 1100, 'running', 'manual')
+                """)
+            try db.execute(sql: """
+                INSERT INTO hrSample (deviceId, ts, bpm, synced) VALUES ('my-whoop', 1000, 120, 1)
+                """)
+            try db.execute(sql: """
+                INSERT INTO rawBatch (batchId, deviceId, capturedAt, deviceClockRef, wallClockRef,
+                                     startTs, endTs, frameCount, byteSize, framesBlob)
+                VALUES ('b1', 'my-whoop', 1, 1, 1, 1, 2, 1, 4, X'01020304')
+                """)
+        }
+        let box = ProgressBox()
+        let tracker = CloudBackupBuildTracker(onUpdate: { box.add($0) })
+        try CloudBackupDatabase.exportSlimSnapshot(from: source, to: exported, tracker: tracker, tailSteps: 0)
+        let steps = box.steps
+        XCTAssertTrue(steps.contains(.heartRate))
+        XCTAssertTrue(steps.contains(.scores))
+        XCTAssertFalse(steps.isEmpty)
+        XCTAssertEqual(box.events.last?.completed, box.events.last?.total)
+        XCTAssertEqual(box.events.last?.fraction ?? -1, 1, accuracy: 0.001)
+        XCTAssertTrue(box.events.allSatisfy { $0.fraction <= 1 })
+        let completed = box.events.map(\.completed)
+        XCTAssertEqual(completed, completed.sorted())
+    }
+
     private func heartRateRows(at path: String) async throws -> [(ts: Int, bpm: Int)] {
         let queue = try DatabaseQueue(path: path)
         return try await queue.read { db in
@@ -382,4 +417,23 @@ final class CloudBackupDatabaseTests: XCTestCase {
             }
         }
     }
+}
+
+private final class ProgressBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [CloudBackupBuildProgress] = []
+
+    func add(_ progress: CloudBackupBuildProgress) {
+        lock.lock()
+        stored.append(progress)
+        lock.unlock()
+    }
+
+    var events: [CloudBackupBuildProgress] {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    var steps: [CloudBackupBuildStep] { events.map(\.step) }
 }

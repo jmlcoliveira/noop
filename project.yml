@@ -17,10 +17,10 @@ configFiles:
   Release: Config/BundleId.xcconfig
 settings:
   base:
-    MARKETING_VERSION: "12.3.2"
+    MARKETING_VERSION: "12.3.3"
     # iOS build number (CFBundleVersion). GLOBAL so the iOS app AND its widget extension inherit the
     # SAME value — they must match or iOS warns "extension version must match parent app" (#416).
-    CURRENT_PROJECT_VERSION: "449"
+    CURRENT_PROJECT_VERSION: "450"
     SWIFT_VERSION: "5.0"
     # Emit localizable strings so Xcode auto-extracts every LocalizedStringKey into the
     # String Catalog on build (the English (US) base entries).
@@ -168,6 +168,9 @@ targets:
           # none, so that task would never run in the one case the warning exists for.
           - $(PRODUCT_BUNDLE_IDENTIFIER).stalebattery
           - $(PRODUCT_BUNDLE_IDENTIFIER).pulsecloudbackup
+          # A backup started in the foreground keeps running after the phone locks. The
+          # wildcard is required: each submission uses a unique suffix under this prefix.
+          - $(PRODUCT_BUNDLE_IDENTIFIER).pulsecloudbackup.continued.*
         NSBluetoothAlwaysUsageDescription: "Pulse reads your strap over Bluetooth and stores readings on this iPhone. If you enable encrypted cloud backup, those readings are included in your private backup."
         NSLocationWhenInUseUsageDescription: "Pulse records your route during an outdoor workout to show distance, pace, and a map, and keeps recording while the screen is off. Routes are included in encrypted cloud backups only when you enable them."
         NSHealthShareUsageDescription: "Pulse reads Apple Health to compute metrics on this iPhone. If you enable encrypted cloud backup, imported records are included in your private backup."
