@@ -20,6 +20,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "12.3.5",
+          "buildVersion": "452",
+          "date": "2026-12-17",
+          "localizedDescription": "Pulse 12.3.5. Unsigned iPhone build for AltStore.\n\nBack up now no longer scans every stored heart-rate second. That scan is why 12.3.4 sat on \"Copying workout heart rate\" and then failed. This build reads heart rate from each workout instead.\n\nLeave Pulse open until the backup finishes. Locking the phone can still pause it on an AltStore install. The last successful backup before this fix was 11 December.\n\nThis update does not restore Apple Health.",
+          "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.5/Pulse-ios-unsigned-v12.3.5.ipa",
+          "size": 22331083,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.4",
           "buildVersion": "451",
           "date": "2026-12-17",
@@ -145,12 +154,12 @@
           "NSSpeechRecognitionUsageDescription": "Pulse transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
         }
       },
-      "version": "12.3.4",
-      "buildVersion": "451",
+      "version": "12.3.5",
+      "buildVersion": "452",
       "versionDate": "2026-12-17",
-      "versionDescription": "Pulse 12.3.4. Unsigned iPhone build for AltStore.\n\nBack up now no longer crashes. 12.3.3 submitted a background task that iOS had not registered, and iOS aborted the app. This build runs the backup in the foreground when AltStore's rewritten bundle id cannot register that task.\n\nLeave Pulse open while a long backup runs. Locking the phone can still suspend it on an AltStore install. The backup screen shows the step, the percentage, and the size.\n\nThis update does not restore Apple Health.",
-      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.4/Pulse-ios-unsigned-v12.3.4.ipa",
-      "size": 22329777,
+      "versionDescription": "Pulse 12.3.5. Unsigned iPhone build for AltStore.\n\nBack up now no longer scans every stored heart-rate second. That scan is why 12.3.4 sat on \"Copying workout heart rate\" and then failed. This build reads heart rate from each workout instead.\n\nLeave Pulse open until the backup finishes. Locking the phone can still pause it on an AltStore install. The last successful backup before this fix was 11 December.\n\nThis update does not restore Apple Health.",
+      "downloadURL": "https://github.com/jmlcoliveira/noop/releases/download/pulse-v12.3.5/Pulse-ios-unsigned-v12.3.5.ipa",
+      "size": 22331083,
       "minOSVersion": "17.0"
     }
   ]
